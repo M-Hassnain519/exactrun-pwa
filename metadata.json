@@ -1,0 +1,6 @@
+{
+  "name": "Stridelock",
+  "description": "Precision GPS running and pace tracker with multi-layer anti-drift filtering, Kalman coordinate smoothing, live OpenStreetMap routing, and 1 km split alerts.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

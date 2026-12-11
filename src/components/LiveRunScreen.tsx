@@ -1,0 +1,284 @@
+import { useState } from 'react';
+import { AlertTriangle, Lock, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { SignalQuality, SplitRecord } from '../types/run';
+import {
+  formatDistanceKm,
+  formatDuration,
+  formatPace,
+} from '../utils/gpsAccuracyEngine';
+import { formatHalfKmMarkLabel } from '../utils/splits';
+import { RouteMap } from './RouteMap';
+import { SignalIndicator } from './SignalIndicator';
+
+interface LiveRunScreenProps {
+  distanceMeters: number;
+  elapsedSec: number;
+  avgPaceSecPerKm: number | null;
+  targetKm: number | null;
+  signalQuality: SignalQuality;
+  accuracyMeters: number | null;
+  wakeLockActive: boolean;
+  voiceAlertsEnabled: boolean;
+  isPaused: boolean;
+  route: Array<[number, number]>;
+  currentPosition: { lat: number; lng: number; accuracy: number } | null;
+  splits: SplitRecord[];
+  splits500m: SplitRecord[];
+  onToggleVoiceAlerts: () => void;
+  onTogglePause: () => void;
+  onFinishRun: () => void;
+}
+
+export function LiveRunScreen({
+  distanceMeters,
+  elapsedSec,
+  avgPaceSecPerKm,
+  targetKm,
+  signalQuality,
+  accuracyMeters,
+  wakeLockActive,
+  voiceAlertsEnabled,
+  isPaused,
+  route,
+  currentPosition,
+  splits,
+  splits500m,
+  onToggleVoiceAlerts,
+  onTogglePause,
+  onFinishRun,
+}: LiveRunScreenProps) {
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const [splitInterval, setSplitInterval] = useState<'500m' | '1km'>('500m');
+
+  const distanceKm = distanceMeters / 1000;
+  const targetProgressPct =
+    targetKm && targetKm > 0 ? Math.min(100, (distanceKm / targetKm) * 100) : null;
+  const remainingKm =
+    targetKm && targetKm > 0 ? Math.max(0, targetKm - distanceKm) : null;
+
+  const isWeakSignal = signalQuality === 'weak';
+
+  return (
+    <div className="space-y-5">
+      {/* Compact top telemetry bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <SignalIndicator
+          quality={signalQuality}
+          accuracyMeters={accuracyMeters}
+          compact
+        />
+        <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+          <button
+            type="button"
+            onClick={onToggleVoiceAlerts}
+            aria-pressed={voiceAlertsEnabled}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              voiceAlertsEnabled
+                ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            {voiceAlertsEnabled ? (
+              <Volume2 className="h-3.5 w-3.5" />
+            ) : (
+              <VolumeX className="h-3.5 w-3.5" />
+            )}
+            <span>{voiceAlertsEnabled ? 'Voice On' : 'Muted'}</span>
+          </button>
+
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-slate-500 dark:text-slate-400">
+            <Lock className={`h-3.5 w-3.5 ${wakeLockActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`} />
+            <span>{wakeLockActive ? 'Screen Awake' : 'Standard Sleep'}</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Weak GPS notice */}
+      {isWeakSignal && !isPaused && (
+        <div
+          className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200"
+          role="status"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            Weak GPS (&gt;15 m). Distance paused until signal recovers.
+          </span>
+        </div>
+      )}
+
+      {/* Distraction-free live metrics & map */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
+        <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+          {/* Core Anchor: Exact Distance */}
+          <div className="border-b border-slate-100 pb-5 dark:border-slate-800">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>Distance</span>
+              {isPaused && (
+                <span className="font-semibold text-amber-600 dark:text-amber-400">Paused</span>
+              )}
+            </div>
+            <div className="mt-1 flex items-baseline gap-2.5">
+              <span className="font-display text-6xl font-bold tracking-tight tabular-nums text-slate-900 sm:text-7xl dark:text-white">
+                {formatDistanceKm(distanceMeters)}
+              </span>
+              <span className="text-lg font-semibold text-emerald-600 dark:text-emerald-400">km</span>
+            </div>
+
+            {targetProgressPct !== null && remainingKm !== null && targetKm !== null && (
+              <div className="mt-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                  <span>Target {targetKm.toFixed(1)} km</span>
+                  <span>
+                    {remainingKm > 0
+                      ? `${remainingKm.toFixed(3)} km left`
+                      : 'Target reached'}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-500"
+                    style={{ width: `${targetProgressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Core Metrics: Avg Pace & Duration */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/70">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Avg Pace</div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-700 sm:text-3xl dark:text-emerald-400">
+                {formatPace(avgPaceSecPerKm)}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">min / km</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/70">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Duration</div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
+                {formatDuration(elapsedSec)}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">elapsed</div>
+            </div>
+          </div>
+
+          {/* Pause / Resume / Finish controls */}
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmFinish(false);
+                onTogglePause();
+              }}
+              className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                isPaused
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border-slate-200 bg-slate-100 text-slate-900 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              {isPaused ? (
+                <>
+                  <Play className="h-4 w-4 fill-white" />
+                  <span>Resume</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="h-4 w-4" />
+                  <span>Pause</span>
+                </>
+              )}
+            </button>
+
+            {!confirmFinish ? (
+              <button
+                type="button"
+                onClick={() => setConfirmFinish(true)}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+              >
+                <Square className="h-4 w-4" />
+                <span>Finish</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onFinishRun}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500"
+              >
+                <Square className="h-4 w-4 fill-white" />
+                <span>Confirm Stop</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Right column: Map + Splits */}
+        <div className="flex flex-col gap-4 lg:col-span-7">
+          <RouteMap
+            route={route}
+            currentPosition={currentPosition}
+            mode="live"
+            className="min-h-[320px] flex-1 lg:min-h-[420px]"
+          />
+
+          {(splits500m.length > 0 || splits.length > 0) && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {splitInterval === '500m' ? '500m Splits' : '1 km Splits'}
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+                  <button
+                    type="button"
+                    onClick={() => setSplitInterval('500m')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      splitInterval === '500m'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    500m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitInterval('1km')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      splitInterval === '1km'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    1 km
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(splitInterval === '500m' ? splits500m : splits).map((s) => (
+                  <div
+                    key={`${splitInterval}-${s.kmIndex}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/70"
+                  >
+                    <div className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      {splitInterval === '500m'
+                        ? `#${s.kmIndex} · ${formatHalfKmMarkLabel(s)}`
+                        : `Kilometer ${s.kmIndex}`}
+                    </div>
+                    <div className="font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatPace(s.paceSecPerKm)}
+                      <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                        /km
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      {formatDuration(s.splitDurationSec)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

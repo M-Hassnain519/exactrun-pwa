@@ -1,0 +1,89 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+    overflow-x: hidden;
+    max-width: 100%;
+    touch-action: pan-y;
+    overscroll-behavior-x: none;
+  }
+
+  html.dark,
+  .dark body,
+  .dark #root {
+    background-color: #0b111e;
+    color: #f1f5f9;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp daylight OpenStreetMap styling inside Leaflet + strict stacking isolation */
+.exactrun-map {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.exactrun-map .leaflet-tile-pane {
+  filter: saturate(0.85) contrast(1.02) brightness(1.02);
+}
+
+.dark .exactrun-map .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(94%) contrast(92%) saturate(0.82);
+}
+
+.exactrun-map .leaflet-container {
+  position: relative;
+  z-index: 1;
+  background-color: #e2e8f0;
+  font-family: var(--font-sans);
+  touch-action: none;
+}
+
+.dark .exactrun-map .leaflet-container {
+  background-color: #0f172a;
+}
+
+.exactrun-map .leaflet-control-attribution {
+  background: rgba(248, 250, 252, 0.85) !important;
+  color: #64748b !important;
+  font-size: 10px !important;
+  border-top-left-radius: 6px;
+}
+
+.dark .exactrun-map .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.85) !important;
+  color: #94a3b8 !important;
+}
+
+.exactrun-map .leaflet-control-attribution a {
+  color: #475569 !important;
+}
+
+.dark .exactrun-map .leaflet-control-attribution a {
+  color: #cbd5e1 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

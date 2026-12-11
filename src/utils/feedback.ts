@@ -1,0 +1,298 @@
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Unlock Web Audio on explicit user gesture (START button) so 1 km split chimes
+ * play reliably even when triggered asynchronously from GPS events.
+ */
+export function unlockAudio(): void {
+  try {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  } catch {
+    // Ignore audio initialization failures on restricted environments
+  }
+}
+
+/**
+ * Subtle dual-tone athletic chime for 1 km split completion.
+ */
+export function playSplitBeep(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    playTone(880, 0, 0.12);
+    playTone(1318.51, 0.14, 0.22);
+  } catch {
+    // Ignore if browser blocks audio
+  }
+}
+
+/**
+ * Trigger tactile vibration pattern on supported mobile devices.
+ */
+export function triggerSplitVibration(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([180, 90, 220]);
+    }
+  } catch {
+    // Ignore unsupported vibration API
+  }
+}
+
+const VOICE_ALERTS_STORAGE_KEY = 'exactrun_voice_alerts_v1';
+const COUNTDOWN_STORAGE_KEY = 'exactrun_countdown_sec_v1';
+
+export type CountdownDuration = 0 | 3 | 5;
+
+export function loadCountdownSec(): CountdownDuration {
+  try {
+    const raw = localStorage.getItem(COUNTDOWN_STORAGE_KEY);
+    if (raw === '0') return 0;
+    if (raw === '5') return 5;
+    return 3;
+  } catch {
+    return 3;
+  }
+}
+
+export function saveCountdownSec(sec: CountdownDuration): void {
+  try {
+    localStorage.setItem(COUNTDOWN_STORAGE_KEY, String(sec));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function playCountdownTick(finalGo = false): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(finalGo ? 1046.5 : 659.25, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(finalGo ? 0.16 : 0.08, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (finalGo ? 0.22 : 0.09));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (finalGo ? 0.24 : 0.11));
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+export function loadVoiceAlertsEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(VOICE_ALERTS_STORAGE_KEY);
+    if (raw === null) return true;
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveVoiceAlertsEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(VOICE_ALERTS_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Silently preload available speech synthesis voices on launch without intrusive prompts.
+ */
+export function primeSpeechVoices(): void {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.getVoices();
+  } catch {
+    // Ignore restricted environments
+  }
+}
+
+/**
+ * Prime speech synthesis on user tap so iOS/Android browsers permit
+ * asynchronous spoken kilometer announcements during GPS watch callbacks.
+ */
+export function unlockSpeech(): void {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.getVoices();
+    const utterance = new SpeechSynthesisUtterance('');
+    utterance.volume = 0;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Ignore speech synthesis failures
+  }
+}
+
+export function cancelSpeech(): void {
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // Ignore speech synthesis errors
+  }
+}
+
+function pluralUnit(value: number, singular: string): string {
+  return `${value} ${value === 1 ? singular : `${singular}s`}`;
+}
+
+export function formatDurationForSpeech(totalSec: number): string {
+  const safe = Math.max(0, Math.round(totalSec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+
+  const parts: string[] = [];
+  if (hrs > 0) parts.push(pluralUnit(hrs, 'hour'));
+  if (mins > 0) parts.push(pluralUnit(mins, 'minute'));
+  if (secs > 0 || parts.length === 0) parts.push(pluralUnit(secs, 'second'));
+  return parts.join(' ');
+}
+
+export function formatPaceForSpeech(paceSecPerKm: number | null): string | null {
+  if (
+    paceSecPerKm === null ||
+    !Number.isFinite(paceSecPerKm) ||
+    paceSecPerKm <= 0 ||
+    paceSecPerKm > 1800
+  ) {
+    return null;
+  }
+  const safe = Math.round(paceSecPerKm);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (secs === 0) {
+    return `${pluralUnit(mins, 'minute')} per kilometer`;
+  }
+  return `${pluralUnit(mins, 'minute')} ${pluralUnit(secs, 'second')} per kilometer`;
+}
+
+export function announceKmSplit(params: {
+  kmIndex: number;
+  cumulativeDurationSec: number;
+  splitPaceSecPerKm: number;
+  avgPaceSecPerKm: number | null;
+}): void {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+
+    const elapsedSpeech = formatDurationForSpeech(params.cumulativeDurationSec);
+    const splitPaceSpeech = formatPaceForSpeech(params.splitPaceSecPerKm);
+    const avgPaceSpeech = formatPaceForSpeech(params.avgPaceSecPerKm);
+
+    const segments = [
+      `Kilometer ${params.kmIndex} complete.`,
+      `Elapsed time ${elapsedSpeech}.`,
+    ];
+
+    if (splitPaceSpeech) {
+      segments.push(`Split pace ${splitPaceSpeech}.`);
+    }
+    if (avgPaceSpeech) {
+      segments.push(`Average pace ${avgPaceSpeech}.`);
+    }
+
+    const utterance = new SpeechSynthesisUtterance(segments.join(' '));
+    utterance.lang = 'en-US';
+    utterance.rate = 1.02;
+    utterance.pitch = 1.0;
+    utterance.volume = 1.0;
+    synth.speak(utterance);
+  } catch {
+    // Ignore speech synthesis errors on restricted environments
+  }
+}
+
+export interface WakeLockController {
+  acquire: () => Promise<boolean>;
+  release: () => Promise<void>;
+  isActive: () => boolean;
+}
+
+export function createWakeLockController(): WakeLockController {
+  let sentinel: WakeLockSentinel | null = null;
+
+  const acquire = async (): Promise<boolean> => {
+    try {
+      if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+        return false;
+      }
+      if (sentinel && !sentinel.released) {
+        return true;
+      }
+      sentinel = await navigator.wakeLock.request('screen');
+      sentinel.addEventListener('release', () => {
+        sentinel = null;
+      });
+      return true;
+    } catch {
+      sentinel = null;
+      return false;
+    }
+  };
+
+  const release = async (): Promise<void> => {
+    try {
+      if (sentinel && !sentinel.released) {
+        await sentinel.release();
+      }
+    } catch {
+      // Ignore release errors
+    } finally {
+      sentinel = null;
+    }
+  };
+
+  const isActive = (): boolean => Boolean(sentinel && !sentinel.released);
+
+  return { acquire, release, isActive };
+}

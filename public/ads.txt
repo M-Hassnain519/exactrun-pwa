@@ -1,0 +1,11 @@
+# ExactRun — ads.txt Publisher Authorization Placeholder
+# ---------------------------------------------------------------------------
+# Before publishing to production with Google AdSense, Google Ad Manager, or
+# authorized mobile/web demand partners, replace the placeholder line below
+# with the exact ads.txt entry provided in your ad network dashboard.
+#
+# Standard Google AdSense format:
+# google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
+#
+# Replace "pub-0000000000000000" with your real Publisher ID (without "ca-"):
+# google.com, pub-YOUR_PUBLISHER_ID, DIRECT, f08c47fec0942fa0

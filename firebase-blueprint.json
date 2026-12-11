@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserBackupMeta": {
+      "title": "User Backup Metadata",
+      "description": "Tracks user cloud backup initialization, runner profile, gamification ledger summary, and last sync timestamp without storing PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud backup profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud backup profile was updated."
+        },
+        "lastSyncAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest backup or sync."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Optional runner profile metrics for BMI and calorie calculation."
+        },
+        "gamification": {
+          "type": "object",
+          "description": "Verified points, streak, unlock flag, and weekly rank tier summary."
+        }
+      },
+      "required": ["uid", "createdAt", "updatedAt", "lastSyncAt"]
+    },
+    "RunBackup": {
+      "title": "Run Backup",
+      "description": "Saved GPS run record with smoothed route coordinates, immutable verified GPS distance, filter telemetry, and splits.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique run identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the runner who recorded this run.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "User-editable run title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dateIso": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the run completed.",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "targetKm": {
+          "type": "number",
+          "description": "Optional target distance in kilometers (nullable)."
+        },
+        "distanceKm": {
+          "type": "number",
+          "description": "Displayed distance in kilometers (can be adjusted post-run)."
+        },
+        "verifiedDistanceKm": {
+          "type": "number",
+          "description": "Immutable verified GPS distance in kilometers used for points and streak awards."
+        },
+        "pointsAwarded": {
+          "type": "number",
+          "description": "Verified points awarded on run completion (immutable, max 55/day)."
+        },
+        "integritySeal": {
+          "type": "string",
+          "description": "Integrity checksum binding run telemetry to verified GPS distance.",
+          "maxLength": 16
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Active elapsed duration in seconds."
+        },
+        "avgPaceSecPerKm": {
+          "type": "number",
+          "description": "Average pace in seconds per kilometer (nullable)."
+        },
+        "bestSplitPaceSecPerKm": {
+          "type": "number",
+          "description": "Fastest 1 km split pace in seconds per kilometer (nullable)."
+        },
+        "calories": {
+          "type": "number",
+          "description": "Estimated calories burned based on runner profile and pace."
+        },
+        "splits": {
+          "type": "array",
+          "description": "Ordered 1 km split records."
+        },
+        "splits500m": {
+          "type": "array",
+          "description": "Ordered 500m (0.50 km) interval split records."
+        },
+        "route": {
+          "type": "array",
+          "description": "Kalman-smoothed GPS route points as {lat, lng} maps."
+        },
+        "filterStats": {
+          "type": "object",
+          "description": "Anti-drift telemetry counts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when backed up to Firestore."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "dateIso",
+        "distanceKm",
+        "durationSec",
+        "splits",
+        "route",
+        "filterStats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "Weekly Leaderboard Entry",
+      "description": "Public-safe weekly standings record for unlocked runners without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the runner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Non-PII runner display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "weekKey": {
+          "type": "string",
+          "description": "Monday YYYY-MM-DD key for the weekly cycle.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "weeklyPoints": {
+          "type": "number",
+          "description": "Points earned in the current weekly cycle (0..700)."
+        },
+        "totalPoints": {
+          "type": "number",
+          "description": "Cumulative verified points."
+        },
+        "currentStreak": {
+          "type": "number",
+          "description": "Consecutive 2.0+ km daily run streak."
+        },
+        "rankTier": {
+          "type": "string",
+          "enum": [
+            "Bronze 1",
+            "Bronze 2",
+            "Bronze 3",
+            "Gold 1",
+            "Gold 2",
+            "Gold 3",
+            "Platinum 1",
+            "Platinum 2",
+            "Platinum 3"
+          ],
+          "description": "Current weekly 9-tier rank."
+        },
+        "leaderboardUnlocked": {
+          "type": "boolean",
+          "description": "Must be true to appear on leaderboard."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest leaderboard sync."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "weekKey",
+        "weeklyPoints",
+        "totalPoints",
+        "currentStreak",
+        "rankTier",
+        "leaderboardUnlocked",
+        "updatedAt"
+      ]
+    },
+    "AdClaimBackup": {
+      "title": "Verified Rewarded Ad Claim",
+      "description": "Immutable record of a user-initiated rewarded ad completion (+3 pts, max 3/day).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique claim identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateIso": {
+          "type": "string",
+          "format": "date-time",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "weekKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "pointsAwarded": {
+          "type": "number",
+          "description": "Fixed +3 bonus points awarded upon full ad completion."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["preview", "adsense_ima", "admob_twa", "custom_sdk"]
+        },
+        "completionToken": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "integritySeal": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "dateIso",
+        "dateKey",
+        "weekKey",
+        "pointsAwarded",
+        "mode",
+        "completionToken",
+        "integritySeal",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserBackupMeta" },
+      "description": "Per-user cloud backup anchor document."
+    },
+    "/users/{userId}/runs/{runId}": {
+      "schema": { "$ref": "#/entities/RunBackup" },
+      "description": "Per-user backed-up GPS run records."
+    },
+    "/users/{userId}/adClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/AdClaimBackup" },
+      "description": "Per-user immutable rewarded ad completion claims (+3 pts, max 3/day)."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Non-PII weekly standings entries for runners who have unlocked the leaderboard."
+    }
+  }
+}

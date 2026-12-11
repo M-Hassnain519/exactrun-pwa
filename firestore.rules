@@ -1,0 +1,410 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedEmail() && request.auth.uid == userId;
+    }
+
+    function isOptionalPositiveNumber(val, maxVal) {
+      return val == null || (val is number && val > 0 && val <= maxVal);
+    }
+
+    function isValidWeekKey(wk) {
+      return wk is string && wk.size() == 10 && wk.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['weightKg', 'heightCm'])
+        && profile.keys().hasOnly(['age', 'weightKg', 'heightCm', 'gender'])
+        && profile.weightKg is number && profile.weightKg >= 20 && profile.weightKg <= 350
+        && profile.heightCm is number && profile.heightCm >= 80 && profile.heightCm <= 260
+        && (!('age' in profile) || profile.age == null || (profile.age is number && profile.age >= 10 && profile.age <= 120))
+        && (!('gender' in profile) || (profile.gender is string && profile.gender.size() <= 32));
+    }
+
+    function isValidGamificationMeta(g) {
+      return g is map
+        && g.keys().hasAll([
+          'totalPoints',
+          'weeklyPoints',
+          'currentWeekKey',
+          'currentStreak',
+          'maxStreak',
+          'leaderboardUnlocked',
+          'rankTier'
+        ])
+        && g.keys().hasOnly([
+          'totalPoints',
+          'weeklyPoints',
+          'currentWeekKey',
+          'currentStreak',
+          'maxStreak',
+          'leaderboardUnlocked',
+          'rankTier'
+        ])
+        && g.totalPoints is number && g.totalPoints >= 0 && g.totalPoints <= 500000
+        && g.weeklyPoints is number && g.weeklyPoints >= 0 && g.weeklyPoints <= 700
+        && isValidWeekKey(g.currentWeekKey)
+        && g.currentStreak is number && g.currentStreak >= 0 && g.currentStreak <= 3650
+        && g.maxStreak is number && g.maxStreak >= 0 && g.maxStreak <= 3650
+        && g.leaderboardUnlocked is bool
+        && g.rankTier in [
+          'Bronze 1',
+          'Bronze 2',
+          'Bronze 3',
+          'Gold 1',
+          'Gold 2',
+          'Gold 3',
+          'Platinum 1',
+          'Platinum 2',
+          'Platinum 3'
+        ];
+    }
+
+    function isValidUserBackupMeta(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt', 'lastSyncAt'])
+        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && (!('profile' in data) || isValidProfile(data.profile))
+        && (!('gamification' in data) || isValidGamificationMeta(data.gamification))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastSyncAt is timestamp;
+    }
+
+    function isValidFilterStats(stats) {
+      return stats is map
+        && stats.keys().hasAll([
+          'totalReadings',
+          'rejectedAccuracy',
+          'rejectedMicroJump',
+          'rejectedSpeedSpike',
+          'acceptedPoints'
+        ])
+        && stats.keys().hasOnly([
+          'totalReadings',
+          'rejectedAccuracy',
+          'rejectedMicroJump',
+          'rejectedSpeedSpike',
+          'acceptedPoints'
+        ])
+        && stats.totalReadings is number && stats.totalReadings >= 0
+        && stats.rejectedAccuracy is number && stats.rejectedAccuracy >= 0
+        && stats.rejectedMicroJump is number && stats.rejectedMicroJump >= 0
+        && stats.rejectedSpeedSpike is number && stats.rejectedSpeedSpike >= 0
+        && stats.acceptedPoints is number && stats.acceptedPoints >= 0;
+    }
+
+    function isValidRunBackup(data, userId, runId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'dateIso',
+          'targetKm',
+          'distanceKm',
+          'durationSec',
+          'avgPaceSecPerKm',
+          'bestSplitPaceSecPerKm',
+          'splits',
+          'route',
+          'filterStats',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'dateIso',
+          'targetKm',
+          'distanceKm',
+          'verifiedDistanceKm',
+          'pointsAwarded',
+          'integritySeal',
+          'durationSec',
+          'avgPaceSecPerKm',
+          'bestSplitPaceSecPerKm',
+          'calories',
+          'splits',
+          'splits500m',
+          'route',
+          'filterStats',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == runId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.dateIso is string && data.dateIso.size() >= 10 && data.dateIso.size() <= 40
+        && isOptionalPositiveNumber(data.targetKm, 500)
+        && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 500
+        && (!('verifiedDistanceKm' in data) || (data.verifiedDistanceKm is number && data.verifiedDistanceKm >= 0 && data.verifiedDistanceKm <= 500))
+        && (!('pointsAwarded' in data) || (data.pointsAwarded is number && data.pointsAwarded >= 0 && data.pointsAwarded <= 55))
+        && (!('integritySeal' in data) || (data.integritySeal is string && data.integritySeal.size() <= 16))
+        && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 86400
+        && isOptionalPositiveNumber(data.avgPaceSecPerKm, 3600)
+        && isOptionalPositiveNumber(data.bestSplitPaceSecPerKm, 3600)
+        && (!('calories' in data) || (data.calories is number && data.calories >= 0 && data.calories <= 20000))
+        && data.splits is list && data.splits.size() <= 200
+        && (data.splits.size() == 0 || (
+          data.splits[0] is map
+          && data.splits[0].kmIndex is number
+          && data.splits[0].splitDurationSec is number
+          && data.splits[0].paceSecPerKm is number
+        ))
+        && (!('splits500m' in data) || (
+          data.splits500m is list && data.splits500m.size() <= 400
+          && (data.splits500m.size() == 0 || (
+            data.splits500m[0] is map
+            && data.splits500m[0].kmIndex is number
+            && data.splits500m[0].splitDurationSec is number
+            && data.splits500m[0].paceSecPerKm is number
+          ))
+        ))
+        && data.route is list && data.route.size() <= 5000
+        && (data.route.size() == 0 || (
+          data.route[0] is map
+          && data.route[0].lat is number
+          && data.route[0].lng is number
+        ))
+        && isValidFilterStats(data.filterStats)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'weekKey',
+          'weeklyPoints',
+          'totalPoints',
+          'currentStreak',
+          'rankTier',
+          'leaderboardUnlocked',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'weekKey',
+          'weeklyPoints',
+          'totalPoints',
+          'currentStreak',
+          'rankTier',
+          'leaderboardUnlocked',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && isValidWeekKey(data.weekKey)
+        && data.weeklyPoints is number && data.weeklyPoints >= 0 && data.weeklyPoints <= 700
+        && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 500000
+        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 3650
+        && data.rankTier in [
+          'Bronze 1',
+          'Bronze 2',
+          'Bronze 3',
+          'Gold 1',
+          'Gold 2',
+          'Gold 3',
+          'Platinum 1',
+          'Platinum 2',
+          'Platinum 3'
+        ]
+        && data.leaderboardUnlocked is bool && data.leaderboardUnlocked == true
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserBackupMeta(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastSyncAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserBackupMeta(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastSyncAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'lastSyncAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'updatedAt', 'lastSyncAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['gamification', 'updatedAt', 'lastSyncAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'gamification', 'updatedAt', 'lastSyncAt'])
+        );
+      allow delete: if false;
+
+      match /runs/{runId} {
+        allow get: if isValidId(userId)
+          && isValidId(runId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(runId)
+          && isOwner(userId)
+          && isValidRunBackup(incoming(), userId, runId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if isValidId(userId)
+          && isValidId(runId)
+          && isOwner(userId)
+          && isValidRunBackup(incoming(), userId, runId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().ownerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'distanceKm',
+            'avgPaceSecPerKm',
+            'calories',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId)
+          && isValidId(runId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      function isValidAdClaim(data, userId, claimId) {
+        return data.keys().hasAll([
+            'id',
+            'ownerId',
+            'dateIso',
+            'dateKey',
+            'weekKey',
+            'pointsAwarded',
+            'mode',
+            'completionToken',
+            'integritySeal',
+            'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'id',
+            'ownerId',
+            'dateIso',
+            'dateKey',
+            'weekKey',
+            'pointsAwarded',
+            'mode',
+            'completionToken',
+            'integritySeal',
+            'createdAt'
+          ])
+          && isValidId(data.id)
+          && data.id == claimId
+          && isValidId(data.ownerId)
+          && data.ownerId == userId
+          && data.dateIso is string && data.dateIso.size() >= 10 && data.dateIso.size() <= 40
+          && isValidWeekKey(data.dateKey)
+          && isValidWeekKey(data.weekKey)
+          && data.pointsAwarded is number && data.pointsAwarded == 3
+          && data.mode in ['preview', 'adsense_ima', 'admob_twa', 'custom_sdk']
+          && data.completionToken is string && data.completionToken.size() >= 4 && data.completionToken.size() <= 64
+          && data.integritySeal is string && data.integritySeal.size() >= 4 && data.integritySeal.size() <= 16
+          && data.createdAt is timestamp;
+      }
+
+      match /adClaims/{claimId} {
+        allow get: if isValidId(userId)
+          && isValidId(claimId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(claimId)
+          && isOwner(userId)
+          && isValidAdClaim(incoming(), userId, claimId)
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isVerifiedEmail();
+      allow list: if isVerifiedEmail()
+        && resource.data.leaderboardUnlocked == true
+        && resource.data.weeklyPoints >= 0
+        && resource.data.weeklyPoints <= 700;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'weekKey',
+          'weeklyPoints',
+          'totalPoints',
+          'currentStreak',
+          'rankTier',
+          'leaderboardUnlocked',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId)
+        && isOwner(userId)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}
