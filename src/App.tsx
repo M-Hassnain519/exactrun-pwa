@@ -97,6 +97,7 @@ import { ProfileScreen } from './components/ProfileScreen';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { RanksScreen } from './components/RanksScreen';
 import { RunSummaryScreen } from './components/RunSummaryScreen';
+import { ScreenAwakeNoticeModal } from './components/ScreenAwakeNoticeModal';
 import { SplitBanner } from './components/SplitBanner';
 import { UpdateBanner } from './components/UpdateBanner';
 
@@ -144,6 +145,9 @@ export default function App() {
       return false;
     }
   });
+  const [showScreenNotice, setShowScreenNotice] = useState<boolean>(
+    () => !restoredSession
+  );
 
   // Optional Firebase Auth & Cloud Sync state
   const [authReady, setAuthReady] = useState(false);
@@ -1287,6 +1291,10 @@ export default function App() {
     <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] text-slate-900 dark:bg-[#0B111E] dark:text-slate-100">
       {showIntro && (
         <IntroWalkthrough theme={theme} onDismiss={handleDismissIntro} />
+      )}
+
+      {showScreenNotice && screen !== 'live' && (
+        <ScreenAwakeNoticeModal onDismiss={() => setShowScreenNotice(false)} />
       )}
 
       {countdownSession && (
