@@ -200,8 +200,7 @@ export function formatPaceForSpeech(paceSecPerKm: number | null): string | null 
   if (
     paceSecPerKm === null ||
     !Number.isFinite(paceSecPerKm) ||
-    paceSecPerKm <= 0 ||
-    paceSecPerKm > 1800
+    paceSecPerKm <= 0
   ) {
     return null;
   }

@@ -1,4 +1,10 @@
-import { signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -16,6 +22,7 @@ import {
 import {
   auth,
   db,
+  ensureAuthPersistence,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -62,12 +69,294 @@ interface CloudRunDocument {
   filterStats: RunRecord['filterStats'];
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+const AUTH_SESSION_HINT_KEY = 'exactrun_auth_hint_v1';
+const AUTH_REDIRECT_PENDING_KEY = 'exactrun_auth_redirect_pending';
+
+export type GoogleSignInOutcome =
+  | { status: 'signed-in'; user: User }
+  | { status: 'redirecting' }
+  | { status: 'cancelled' };
+
+export class GoogleSignInError extends Error {
+  code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'GoogleSignInError';
+    this.code = code;
+  }
+}
+
+export function saveAuthSessionHint(uid: string): void {
+  try {
+    localStorage.setItem(AUTH_SESSION_HINT_KEY, uid);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAuthSessionHint(): void {
+  try {
+    localStorage.removeItem(AUTH_SESSION_HINT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function setPendingAuthRedirect(): void {
+  try {
+    sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearPendingAuthRedirect(): boolean {
+  try {
+    const hadPending = Boolean(sessionStorage.getItem(AUTH_REDIRECT_PENDING_KEY));
+    sessionStorage.removeItem(AUTH_REDIRECT_PENDING_KEY);
+    return hadPending;
+  } catch {
+    return false;
+  }
+}
+
+function getFirebaseErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const match = message.match(/auth\/[a-z0-9-]+/i);
+  return match ? match[0].toLowerCase() : '';
+}
+
+export function isTransientAuthOrNetworkError(err: unknown): boolean {
+  const code = getFirebaseErrorCode(err);
+  if (
+    code === 'auth/network-request-failed' ||
+    code === 'auth/internal-error' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'resource-exhausted'
+  ) {
+    return true;
+  }
+  const message = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (message.includes('permission-denied') || message.includes('invalid-argument')) {
+    return false;
+  }
+  return (
+    message.includes('network-request-failed') ||
+    message.includes('client is offline') ||
+    message.includes('failed to fetch') ||
+    message.includes('networkerror') ||
+    message.includes('unavailable') ||
+    message.includes('deadline-exceeded') ||
+    message.includes('timeout')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export async function retryTransient<T>(
+  fn: () => Promise<T>,
+  retries = 2,
+  delayMs = 900
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (!online || attempt >= retries || !isTransientAuthOrNetworkError(err)) {
+        throw err;
+      }
+      attempt += 1;
+      await sleep(delayMs * attempt);
+    }
+  }
+}
+
+function isTopLevelWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const navStandalone =
+    'standalone' in window.navigator &&
+    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+  const displayStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  return navStandalone || displayStandalone;
+}
+
+export async function resolveStartupAuthState(): Promise<{
+  user: User | null;
+  redirectErrorCode: string | null;
+}> {
+  await auth.authStateReady();
+
+  const hadPendingRedirect = clearPendingAuthRedirect();
+  let redirectErrorCode: string | null = null;
+
+  try {
+    const timeoutMs = hadPendingRedirect ? 10000 : 3500;
+    const redirectResult = await Promise.race([
+      getRedirectResult(auth),
+      new Promise<null>((resolve) => {
+        window.setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+
+    if (redirectResult?.user) {
+      saveAuthSessionHint(redirectResult.user.uid);
+      return { user: redirectResult.user, redirectErrorCode: null };
+    }
+  } catch (err) {
+    const code = getFirebaseErrorCode(err);
+    if (
+      hadPendingRedirect &&
+      code &&
+      code !== 'auth/popup-closed-by-user' &&
+      code !== 'auth/cancelled-popup-request'
+    ) {
+      redirectErrorCode = code;
+    }
+  }
+
+  if (auth.currentUser) {
+    saveAuthSessionHint(auth.currentUser.uid);
+  }
+
+  return {
+    user: auth.currentUser,
+    redirectErrorCode,
+  };
+}
+
+export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new GoogleSignInError(
+      'auth/network-request-failed',
+      'You appear to be offline. Local runs remain safe on this device and you can sign in once connected.'
+    );
+  }
+
+  await ensureAuthPersistence();
+
+  const attemptPopup = async (): Promise<User> => {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  };
+
+  const getSignedInUser = (): User | null => auth.currentUser;
+
+  try {
+    const user = await attemptPopup();
+    saveAuthSessionHint(user.uid);
+    return { status: 'signed-in', user };
+  } catch (firstErr) {
+    const firstFallbackUser = getSignedInUser();
+    if (firstFallbackUser) {
+      saveAuthSessionHint(firstFallbackUser.uid);
+      return { status: 'signed-in', user: firstFallbackUser };
+    }
+
+    const code = getFirebaseErrorCode(firstErr);
+
+    // Cancelled by user (check currentUser first above in case auth completed before close)
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { status: 'cancelled' };
+    }
+
+    // Transient network or internal glitch: brief recovery pause + retry popup once
+    if (
+      (code === 'auth/network-request-failed' || code === 'auth/internal-error') &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      await sleep(750);
+      try {
+        const retriedUser = await attemptPopup();
+        saveAuthSessionHint(retriedUser.uid);
+        return { status: 'signed-in', user: retriedUser };
+      } catch (retryErr) {
+        const retryFallbackUser = getSignedInUser();
+        if (retryFallbackUser) {
+          saveAuthSessionHint(retryFallbackUser.uid);
+          return { status: 'signed-in', user: retryFallbackUser };
+        }
+        const retryCode = getFirebaseErrorCode(retryErr);
+        if (
+          retryCode === 'auth/popup-closed-by-user' ||
+          retryCode === 'auth/cancelled-popup-request'
+        ) {
+          return { status: 'cancelled' };
+        }
+        if (
+          retryCode === 'auth/internal-error' &&
+          isTopLevelWindow()
+        ) {
+          setPendingAuthRedirect();
+          await signInWithRedirect(auth, googleProvider);
+          return { status: 'redirecting' };
+        }
+        throw new GoogleSignInError(
+          retryCode || 'auth/network-request-failed',
+          'Connection was interrupted while contacting Google. Local runs are safe — please try again.'
+        );
+      }
+    }
+
+    // Popup blocked or unsupported in standalone PWAs / mobile browsers -> automatic redirect fallback
+    const popupFallbackEligible =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported' ||
+      (isStandalonePwa() && code === 'auth/internal-error');
+
+    if (popupFallbackEligible) {
+      if (isTopLevelWindow()) {
+        setPendingAuthRedirect();
+        await signInWithRedirect(auth, googleProvider);
+        return { status: 'redirecting' };
+      }
+      throw new GoogleSignInError(
+        'auth/popup-blocked',
+        'Pop-up sign-in was blocked by this browser view. Allow pop-ups for ExactRun and tap Sign In again.'
+      );
+    }
+
+    if (code === 'auth/unauthorized-domain') {
+      throw new GoogleSignInError(
+        code,
+        'Google Sign-In is not yet authorized for this web domain. Local data remains safe.'
+      );
+    }
+
+    throw new GoogleSignInError(
+      code || 'auth/unknown',
+      'Could not complete Google Sign-In. Local runs are safe — please try again.'
+    );
+  }
 }
 
 export async function signOutAccount(): Promise<void> {
+  clearAuthSessionHint();
+  clearPendingAuthRedirect();
   await signOut(auth);
 }
 
@@ -467,8 +756,13 @@ export async function syncProfileToCloud(
 ): Promise<void> {
   const userExists = await ensureUserMeta(uid);
   const userRef = doc(db, 'users', uid);
+  const rawAge =
+    typeof profile.age === 'number' && Number.isFinite(profile.age)
+      ? Math.round(profile.age)
+      : null;
+  const cleanAge = rawAge !== null && rawAge >= 10 && rawAge <= 120 ? rawAge : null;
   const cleanProfile = {
-    age: profile.age,
+    age: cleanAge,
     weightKg: Math.min(350, Math.max(20, Number(profile.weightKg) || 70)),
     heightCm: Math.min(260, Math.max(80, Math.round(profile.heightCm) || 175)),
     gender: profile.gender.slice(0, 32),

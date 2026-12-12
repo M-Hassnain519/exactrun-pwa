@@ -3,13 +3,20 @@ import { FilterStats, GpsPoint, SignalQuality } from '../types/run';
 const EARTH_RADIUS_M = 6371000;
 export const MAX_ACCEPTED_ACCURACY_M = 15;
 export const GRACE_MAX_ACCURACY_M = 25;
-export const ACCURACY_GRACE_WINDOW_MS = 12_000;
+export const ACCURACY_GRACE_WINDOW_MS = 6_000;
 export const STRONG_ACCURACY_THRESHOLD_M = 8;
 export const MIN_DISPLACEMENT_M = 2.5;
-export const MAX_RUNNING_SPEED_MPS = 10.0; // 36 km/h
+export const MAX_RUNNING_SPEED_MPS = 10.5; // 37.8 km/h
+const RAW_SPIKE_SPEED_MPS = 12.5; // 45 km/h pre-Kalman spike guard
 const GRACE_MIN_DISPLACEMENT_M = 4.0;
 const GRACE_MAX_SPEED_MPS = 7.5; // 27 km/h ceiling for 15-25m grace fixes
-const STATIONARY_CREEP_SPEED_MPS = 0.65; // < 2.34 km/h slow drift while standing still
+const STATIONARY_CREEP_SPEED_MPS = 0.45; // < 1.62 km/h slow drift while standing still
+
+const MIN_PACE_DISTANCE_M = 50;
+const MIN_PACE_MOVING_SEC = 10;
+const MIN_PACE_ACCEPTED_POINTS = 3;
+const MAX_IDLE_GAP_MS = 15_000;
+const MIN_ACTIVE_GAP_SPEED_MPS = 0.35;
 
 export interface KalmanSnapshot {
   lat: number | null;
@@ -23,6 +30,8 @@ export interface AntiDriftSnapshot {
   lastAcceptedPoint: GpsPoint | null;
   lastProcessedTimestamp: number;
   totalDistanceMeters: number;
+  movingTimeMs?: number;
+  smoothedAvgPaceSecPerKm?: number | null;
   acceptedRoute: GpsPoint[];
   paceWindow: PaceSample[];
   stats: FilterStats;
@@ -63,10 +72,18 @@ export function classifySignalQuality(accuracy: number): 'strong' | 'good' | 'we
   return 'weak';
 }
 
+interface KalmanPreviewResult {
+  lat: number;
+  lng: number;
+  nextVariance: number;
+  nextTimestamp: number;
+}
+
 /**
  * Lightweight 1D Kalman Filter operating independently on latitude and longitude
  * with shared variance tracked in meters^2 so process noise and GPS accuracy
  * (meters) combine cleanly without latitude distortion.
+ * Supports non-mutating preview so rejected spikes never poison filter state.
  */
 export class KalmanCoordinateFilter {
   private lat: number | null = null;
@@ -84,6 +101,19 @@ export class KalmanCoordinateFilter {
     this.lng = null;
     this.variance = -1;
     this.lastTimestamp = 0;
+  }
+
+  setAnchor(
+    lat: number,
+    lng: number,
+    accuracyMeters: number,
+    timestamp: number
+  ): void {
+    const safeAccuracy = Math.max(1, accuracyMeters);
+    this.lat = lat;
+    this.lng = lng;
+    this.variance = safeAccuracy * safeAccuracy;
+    this.lastTimestamp = timestamp;
   }
 
   exportSnapshot(): KalmanSnapshot {
@@ -105,52 +135,87 @@ export class KalmanCoordinateFilter {
         : 0;
   }
 
+  preview(
+    rawLat: number,
+    rawLng: number,
+    accuracyMeters: number,
+    timestamp: number
+  ): KalmanPreviewResult {
+    const safeAccuracy = Math.max(1, accuracyMeters);
+
+    if (this.variance < 0 || this.lat === null || this.lng === null) {
+      return {
+        lat: rawLat,
+        lng: rawLng,
+        nextVariance: safeAccuracy * safeAccuracy,
+        nextTimestamp: timestamp,
+      };
+    }
+
+    // Allow variance to expand up to 120s across screen-off / background gaps
+    const dtSec = Math.max(0.05, Math.min(120, (timestamp - this.lastTimestamp) / 1000));
+    const predictedVariance =
+      this.variance + dtSec * this.qMetersPerSecond * this.qMetersPerSecond;
+
+    // Update step: Kalman gain K = P / (P + R)
+    const measurementVariance = safeAccuracy * safeAccuracy;
+    let kalmanGain = predictedVariance / (predictedVariance + measurementVariance);
+
+    // Dampen lower-confidence readings during steady tracking, but allow clean
+    // rapid snap-back when an accurate <=15m reading returns after a >=5s gap.
+    if (safeAccuracy > STRONG_ACCURACY_THRESHOLD_M) {
+      if (dtSec >= 5 && safeAccuracy <= MAX_ACCEPTED_ACCURACY_M) {
+        kalmanGain = Math.max(kalmanGain, 0.7);
+      } else {
+        kalmanGain = Math.min(
+          kalmanGain,
+          safeAccuracy > MAX_ACCEPTED_ACCURACY_M ? 0.25 : 0.35
+        );
+      }
+    }
+
+    const nextLat = this.lat + kalmanGain * (rawLat - this.lat);
+    const nextLng = this.lng + kalmanGain * (rawLng - this.lng);
+    const nextVariance = (1 - kalmanGain) * predictedVariance;
+
+    return {
+      lat: nextLat,
+      lng: nextLng,
+      nextVariance,
+      nextTimestamp: timestamp,
+    };
+  }
+
+  commit(previewResult: KalmanPreviewResult): void {
+    this.lat = previewResult.lat;
+    this.lng = previewResult.lng;
+    this.variance = previewResult.nextVariance;
+    this.lastTimestamp = previewResult.nextTimestamp;
+  }
+
   process(
     rawLat: number,
     rawLng: number,
     accuracyMeters: number,
     timestamp: number
   ): { lat: number; lng: number } {
-    const safeAccuracy = Math.max(1, accuracyMeters);
-
-    if (this.variance < 0 || this.lat === null || this.lng === null) {
-      this.lat = rawLat;
-      this.lng = rawLng;
-      this.variance = safeAccuracy * safeAccuracy;
-      this.lastTimestamp = timestamp;
-      return { lat: this.lat, lng: this.lng };
-    }
-
-    // Allow variance to expand up to 120s across screen-off / background gaps
-    const dtSec = Math.max(0.05, Math.min(120, (timestamp - this.lastTimestamp) / 1000));
-    this.variance += dtSec * this.qMetersPerSecond * this.qMetersPerSecond;
-    this.lastTimestamp = timestamp;
-
-    // Update step: Kalman gain K = P / (P + R)
-    const measurementVariance = safeAccuracy * safeAccuracy;
-    let kalmanGain = this.variance / (this.variance + measurementVariance);
-
-    // Dampen lower-confidence 8-25m readings to suppress corner/bounce zig-zags
-    if (safeAccuracy > STRONG_ACCURACY_THRESHOLD_M) {
-      kalmanGain = Math.min(kalmanGain, safeAccuracy > MAX_ACCEPTED_ACCURACY_M ? 0.25 : 0.35);
-    }
-
-    this.lat += kalmanGain * (rawLat - this.lat);
-    this.lng += kalmanGain * (rawLng - this.lng);
-    this.variance = (1 - kalmanGain) * this.variance;
-
-    return { lat: this.lat, lng: this.lng };
+    const next = this.preview(rawLat, rawLng, accuracyMeters, timestamp);
+    this.commit(next);
+    return { lat: next.lat, lng: next.lng };
   }
 }
 
 export interface ProcessReadingResult {
   accepted: boolean;
+  reanchored?: boolean;
   rejectionReason?: 'weak_signal' | 'micro_jump' | 'speed_spike' | 'duplicate_timestamp';
   signalQuality: SignalQuality;
   deltaMeters: number;
   totalDistanceMeters: number;
+  movingTimeSec: number;
   smoothedPoint?: GpsPoint;
   currentPaceSecPerKm: number | null;
+  avgPaceSecPerKm: number | null;
 }
 
 interface PaceSample {
@@ -160,16 +225,23 @@ interface PaceSample {
 
 /**
  * Multi-layer anti-drift engine:
- * 1. Accuracy Gate: rejects > 15m readings (with bounded 15-25m grace fallback after >=12s gap)
- * 2. 1D Kalman Coordinate Filter: smooths zig-zag GPS jitter
+ * 1. Accuracy Gate: rejects > 15m readings (with bounded 15-25m grace fallback after >=6s gap)
+ * 2. Non-mutating 1D Kalman Coordinate Filter: smooths zig-zag GPS jitter & snaps back quickly after gaps
  * 3. Minimum Displacement & Stationary Creep Gate: ignores micro-jumps < 2.5m and slow stationary wander
- * 4. Speed & Post-Sleep Jump Gate: ignores duplicate timestamps and unrealistic spikes > 10 m/s (36 km/h)
+ * 4. Speed & Spike Recovery Gate: rejects impossible jumps without poisoning Kalman, and re-anchors
+ *    immediately once 2 consecutive accurate readings confirm a new position
+ * 5. Dynamic Moving-Time Pace: computes live pace from valid distance and moving time with early-distance
+ *    and spike damping and zero artificial fast/slow pace caps
  */
 export class AntiDriftProcessor {
   private kalman = new KalmanCoordinateFilter(2.1);
   private lastAcceptedPoint: GpsPoint | null = null;
   private lastProcessedTimestamp = 0;
   private totalDistanceMeters = 0;
+  private movingTimeMs = 0;
+  private smoothedAvgPaceSecPerKm: number | null = null;
+  private smoothedCurrentPaceSecPerKm: number | null = null;
+  private pendingReanchor: GpsPoint | null = null;
   private acceptedRoute: GpsPoint[] = [];
   private paceWindow: PaceSample[] = [];
   private stats: FilterStats = {
@@ -185,6 +257,10 @@ export class AntiDriftProcessor {
     this.lastAcceptedPoint = null;
     this.lastProcessedTimestamp = 0;
     this.totalDistanceMeters = 0;
+    this.movingTimeMs = 0;
+    this.smoothedAvgPaceSecPerKm = null;
+    this.smoothedCurrentPaceSecPerKm = null;
+    this.pendingReanchor = null;
     this.acceptedRoute = [];
     this.paceWindow = [];
     this.stats = {
@@ -202,6 +278,8 @@ export class AntiDriftProcessor {
       lastAcceptedPoint: this.lastAcceptedPoint ? { ...this.lastAcceptedPoint } : null,
       lastProcessedTimestamp: this.lastProcessedTimestamp,
       totalDistanceMeters: this.totalDistanceMeters,
+      movingTimeMs: this.movingTimeMs,
+      smoothedAvgPaceSecPerKm: this.smoothedAvgPaceSecPerKm,
       acceptedRoute: this.acceptedRoute.map((pt) => ({ ...pt })),
       paceWindow: this.paceWindow.map((s) => ({ ...s })),
       stats: { ...this.stats },
@@ -220,6 +298,20 @@ export class AntiDriftProcessor {
       snapshot.totalDistanceMeters >= 0
         ? snapshot.totalDistanceMeters
         : 0;
+    this.movingTimeMs =
+      typeof snapshot.movingTimeMs === 'number' &&
+      Number.isFinite(snapshot.movingTimeMs) &&
+      snapshot.movingTimeMs >= 0
+        ? snapshot.movingTimeMs
+        : 0;
+    this.smoothedAvgPaceSecPerKm =
+      typeof snapshot.smoothedAvgPaceSecPerKm === 'number' &&
+      Number.isFinite(snapshot.smoothedAvgPaceSecPerKm) &&
+      snapshot.smoothedAvgPaceSecPerKm > 0
+        ? snapshot.smoothedAvgPaceSecPerKm
+        : null;
+    this.smoothedCurrentPaceSecPerKm = null;
+    this.pendingReanchor = null;
     this.acceptedRoute = Array.isArray(snapshot.acceptedRoute)
       ? snapshot.acceptedRoute.map((pt) => ({ ...pt }))
       : [];
@@ -243,8 +335,68 @@ export class AntiDriftProcessor {
    */
   resetAnchorOnResume(): void {
     this.lastAcceptedPoint = null;
+    this.pendingReanchor = null;
     this.kalman.reset();
     this.paceWindow = [];
+    this.smoothedCurrentPaceSecPerKm = null;
+  }
+
+  private tryRecoverReanchor(
+    rawLat: number,
+    rawLng: number,
+    accuracy: number,
+    timestamp: number,
+    quality: SignalQuality
+  ): ProcessReadingResult | null {
+    if (accuracy > MAX_ACCEPTED_ACCURACY_M) {
+      return null;
+    }
+
+    const candidate: GpsPoint = {
+      lat: rawLat,
+      lng: rawLng,
+      accuracy,
+      timestamp,
+    };
+
+    if (this.pendingReanchor) {
+      const gapSec = (timestamp - this.pendingReanchor.timestamp) / 1000;
+      if (gapSec >= 0.5 && gapSec <= 15) {
+        const pairDeltaM = haversineMeters(
+          this.pendingReanchor.lat,
+          this.pendingReanchor.lng,
+          rawLat,
+          rawLng
+        );
+        const pairSpeedMps = pairDeltaM / gapSec;
+
+        // 2 consecutive accurate readings moving at plausible speed confirm real location
+        if (pairSpeedMps <= MAX_RUNNING_SPEED_MPS && pairDeltaM <= 160) {
+          this.pendingReanchor = null;
+          this.kalman.setAnchor(rawLat, rawLng, accuracy, timestamp);
+          this.lastAcceptedPoint = candidate;
+          this.acceptedRoute.push(candidate);
+          this.stats.acceptedPoints += 1;
+          this.paceWindow = [{ timestamp, distanceMeters: this.totalDistanceMeters }];
+          this.smoothedCurrentPaceSecPerKm = null;
+
+          return {
+            accepted: true,
+            reanchored: true,
+            signalQuality: quality,
+            deltaMeters: 0,
+            totalDistanceMeters: this.totalDistanceMeters,
+            movingTimeSec: this.getMovingTimeSec(),
+            smoothedPoint: candidate,
+            currentPaceSecPerKm: null,
+            avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
+          };
+        }
+      }
+    }
+
+    this.pendingReanchor = candidate;
+    return null;
   }
 
   processReading(
@@ -272,7 +424,9 @@ export class AntiDriftProcessor {
         signalQuality: 'weak',
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         currentPaceSecPerKm: this.computeCurrentPace(Date.now()),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
@@ -288,14 +442,16 @@ export class AntiDriftProcessor {
         signalQuality: classifySignalQuality(accuracy),
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         currentPaceSecPerKm: this.computeCurrentPace(Date.now()),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
     this.lastProcessedTimestamp = timestamp;
     const quality = classifySignalQuality(accuracy);
 
-    // Layer 1: Accuracy Gate (> 15m rejected unless bounded 15-25m grace window triggers after >= 12s gap)
+    // Layer 1: Accuracy Gate (> 15m rejected unless bounded 15-25m grace window triggers after >= 6s gap)
     const msSinceLastAccepted = this.lastAcceptedPoint
       ? timestamp - this.lastAcceptedPoint.timestamp
       : 0;
@@ -312,11 +468,13 @@ export class AntiDriftProcessor {
         signalQuality: quality,
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
-    // Pre-Kalman teleportation & post-background jump guard
+    // Layer 2a: Pre-Kalman teleportation & impossible jump guard (never mutates Kalman on reject)
     if (this.lastAcceptedPoint) {
       const rawDeltaM = haversineMeters(
         this.lastAcceptedPoint.lat,
@@ -331,10 +489,20 @@ export class AntiDriftProcessor {
       const rawSpeed = rawDeltaM / rawDtSec;
 
       if (
-        (rawDeltaM > 80 && rawSpeed > MAX_RUNNING_SPEED_MPS) ||
-        (rawDtSec >= 10 && rawDeltaM > 250 && rawSpeed > 7.0) ||
+        (rawDeltaM > Math.max(18, accuracy * 1.4) && rawSpeed > RAW_SPIKE_SPEED_MPS) ||
+        (rawDtSec >= 10 && rawDeltaM > 250 && rawSpeed > 8.0) ||
         (rawDtSec < 45 && rawDeltaM > 500)
       ) {
+        const recovered = this.tryRecoverReanchor(
+          rawLat,
+          rawLng,
+          accuracy,
+          timestamp,
+          quality
+        );
+        if (recovered) {
+          return recovered;
+        }
         this.stats.rejectedSpeedSpike += 1;
         return {
           accepted: false,
@@ -342,24 +510,33 @@ export class AntiDriftProcessor {
           signalQuality: quality,
           deltaMeters: 0,
           totalDistanceMeters: this.totalDistanceMeters,
+          movingTimeSec: this.getMovingTimeSec(),
           currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+          avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
         };
       }
     }
 
-    // Layer 2: 1D Kalman Coordinate Smoothing before Haversine calculation
+    // Layer 2b: Non-mutating 1D Kalman Coordinate Preview
     const effectiveAccuracy =
       accuracy > MAX_ACCEPTED_ACCURACY_M ? accuracy * 1.5 : accuracy;
-    const smoothed = this.kalman.process(rawLat, rawLng, effectiveAccuracy, timestamp);
+    const previewed = this.kalman.preview(
+      rawLat,
+      rawLng,
+      effectiveAccuracy,
+      timestamp
+    );
     const smoothedPoint: GpsPoint = {
-      lat: smoothed.lat,
-      lng: smoothed.lng,
+      lat: previewed.lat,
+      lng: previewed.lng,
       accuracy,
       timestamp,
     };
 
     // First valid point becomes the route origin
     if (!this.lastAcceptedPoint) {
+      this.pendingReanchor = null;
+      this.kalman.commit(previewed);
       this.lastAcceptedPoint = smoothedPoint;
       this.acceptedRoute.push(smoothedPoint);
       this.stats.acceptedPoints += 1;
@@ -369,8 +546,10 @@ export class AntiDriftProcessor {
         signalQuality: quality,
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         smoothedPoint,
         currentPaceSecPerKm: null,
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
@@ -381,12 +560,13 @@ export class AntiDriftProcessor {
       smoothedPoint.lng
     );
 
-    const dtSec = Math.max(0.25, (timestamp - this.lastAcceptedPoint.timestamp) / 1000);
+    const dtMs = Math.max(250, timestamp - this.lastAcceptedPoint.timestamp);
+    const dtSec = dtMs / 1000;
     const speedMps = deltaMeters / dtSec;
     const minDisp = isGraceEligible ? GRACE_MIN_DISPLACEMENT_M : MIN_DISPLACEMENT_M;
     const maxSpeed = isGraceEligible ? GRACE_MAX_SPEED_MPS : MAX_RUNNING_SPEED_MPS;
 
-    // Layer 3a: Minimum Displacement & Stationary Creep Gate
+    // Layer 3a: Minimum Displacement & Stationary Creep Gate (Kalman NOT mutated)
     if (
       deltaMeters < minDisp ||
       (dtSec >= 4 && speedMps < STATIONARY_CREEP_SPEED_MPS && deltaMeters < 6.0)
@@ -398,12 +578,24 @@ export class AntiDriftProcessor {
         signalQuality: quality,
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
-    // Layer 3b: Speed Gate (> 10 m/s = 36 km/h spike ignored; 7.5 m/s in grace window)
+    // Layer 3b: Speed Gate (Kalman NOT mutated on reject; fast re-anchor if 2 accurate fixes agree)
     if (speedMps > maxSpeed) {
+      const recovered = this.tryRecoverReanchor(
+        rawLat,
+        rawLng,
+        accuracy,
+        timestamp,
+        quality
+      );
+      if (recovered) {
+        return recovered;
+      }
       this.stats.rejectedSpeedSpike += 1;
       return {
         accepted: false,
@@ -411,47 +603,118 @@ export class AntiDriftProcessor {
         signalQuality: quality,
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
         currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
 
-    // Accepted movement
+    // Accepted movement -> commit Kalman, accumulate valid distance & moving time
+    this.pendingReanchor = null;
+    this.kalman.commit(previewed);
     this.totalDistanceMeters += deltaMeters;
+
+    if (dtMs <= MAX_IDLE_GAP_MS || speedMps >= MIN_ACTIVE_GAP_SPEED_MPS) {
+      this.movingTimeMs += dtMs;
+    }
+
     this.lastAcceptedPoint = smoothedPoint;
     this.acceptedRoute.push(smoothedPoint);
     this.stats.acceptedPoints += 1;
 
     this.paceWindow.push({ timestamp, distanceMeters: this.totalDistanceMeters });
-    // Keep last 15 seconds of samples for responsive yet smooth current pace
-    const cutoff = timestamp - 15000;
+    // Keep last 20 seconds of samples for smooth current pace across fast and slow runners
+    const cutoff = timestamp - 20_000;
     while (this.paceWindow.length > 2 && this.paceWindow[0].timestamp < cutoff) {
       this.paceWindow.shift();
     }
+
+    const avgPaceSecPerKm = this.updateDynamicAvgPace();
 
     return {
       accepted: true,
       signalQuality: quality,
       deltaMeters,
       totalDistanceMeters: this.totalDistanceMeters,
+      movingTimeSec: this.getMovingTimeSec(),
       smoothedPoint,
       currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+      avgPaceSecPerKm,
     };
+  }
+
+  private updateDynamicAvgPace(): number | null {
+    const movingTimeSec = this.movingTimeMs / 1000;
+    if (
+      this.totalDistanceMeters < MIN_PACE_DISTANCE_M ||
+      movingTimeSec < MIN_PACE_MOVING_SEC ||
+      this.stats.acceptedPoints < MIN_PACE_ACCEPTED_POINTS
+    ) {
+      return null;
+    }
+
+    const rawAvgPace = movingTimeSec / (this.totalDistanceMeters / 1000);
+    if (!Number.isFinite(rawAvgPace) || rawAvgPace <= 0) {
+      return null;
+    }
+
+    if (this.smoothedAvgPaceSecPerKm === null) {
+      this.smoothedAvgPaceSecPerKm = rawAvgPace;
+      return rawAvgPace;
+    }
+
+    // Smooth visual updates with bounded step change so sudden single-fix spikes never jar the display,
+    // while converging rapidly to exact movingTimeSec / distanceKm for any runner speed.
+    const maxStepRatio = this.totalDistanceMeters < 300 ? 0.12 : 0.08;
+    const minAllowed = this.smoothedAvgPaceSecPerKm * (1 - maxStepRatio);
+    const maxAllowed = this.smoothedAvgPaceSecPerKm * (1 + maxStepRatio);
+    const blended = this.smoothedAvgPaceSecPerKm * 0.6 + rawAvgPace * 0.4;
+    this.smoothedAvgPaceSecPerKm = Math.min(maxAllowed, Math.max(minAllowed, blended));
+    return this.smoothedAvgPaceSecPerKm;
+  }
+
+  getDynamicAvgPaceSecPerKm(): number | null {
+    const movingTimeSec = this.movingTimeMs / 1000;
+    if (
+      this.totalDistanceMeters < MIN_PACE_DISTANCE_M ||
+      movingTimeSec < MIN_PACE_MOVING_SEC ||
+      this.stats.acceptedPoints < MIN_PACE_ACCEPTED_POINTS
+    ) {
+      return null;
+    }
+    if (this.smoothedAvgPaceSecPerKm !== null) {
+      return this.smoothedAvgPaceSecPerKm;
+    }
+    const raw = movingTimeSec / (this.totalDistanceMeters / 1000);
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
   }
 
   private computeCurrentPace(nowMs: number): number | null {
     if (this.paceWindow.length < 2) return null;
     const newest = this.paceWindow[this.paceWindow.length - 1];
     // If no accepted movement in last 10 seconds, runner is paused/stationary
-    if (nowMs - newest.timestamp > 10000) return null;
+    if (nowMs - newest.timestamp > 10_000) return null;
 
     const oldest = this.paceWindow[0];
     const distDeltaM = newest.distanceMeters - oldest.distanceMeters;
     const timeDeltaSec = (newest.timestamp - oldest.timestamp) / 1000;
 
-    if (distDeltaM < 5 || timeDeltaSec < 1) return null;
+    if (distDeltaM < 12 || timeDeltaSec < 4) return null;
     const secPerKm = (timeDeltaSec / distDeltaM) * 1000;
-    if (!Number.isFinite(secPerKm) || secPerKm > 1800) return null; // > 30:00 /km
-    return secPerKm;
+    if (!Number.isFinite(secPerKm) || secPerKm <= 0) return null;
+
+    if (this.smoothedCurrentPaceSecPerKm === null) {
+      this.smoothedCurrentPaceSecPerKm = secPerKm;
+      return secPerKm;
+    }
+
+    const blended = this.smoothedCurrentPaceSecPerKm * 0.6 + secPerKm * 0.4;
+    this.smoothedCurrentPaceSecPerKm = blended;
+    return blended;
+  }
+
+  getMovingTimeSec(): number {
+    return this.movingTimeMs / 1000;
   }
 
   getDistanceMeters(): number {
@@ -468,7 +731,7 @@ export class AntiDriftProcessor {
 }
 
 export function formatPace(secPerKm: number | null): string {
-  if (secPerKm === null || !Number.isFinite(secPerKm) || secPerKm <= 0 || secPerKm > 1800) {
+  if (secPerKm === null || !Number.isFinite(secPerKm) || secPerKm <= 0) {
     return '--:--';
   }
   const rounded = Math.round(secPerKm);

@@ -30,15 +30,15 @@ export interface RankTierDefinition {
 }
 
 export const RANK_TIERS: RankTierDefinition[] = [
-  { tier: 'Bronze 1', division: 'Bronze', level: 1, retainFloor: 0, nextTier: 'Bronze 2', promoteThreshold: 40 },
-  { tier: 'Bronze 2', division: 'Bronze', level: 2, retainFloor: 25, nextTier: 'Bronze 3', promoteThreshold: 80 },
-  { tier: 'Bronze 3', division: 'Bronze', level: 3, retainFloor: 60, nextTier: 'Gold 1', promoteThreshold: 125 },
-  { tier: 'Gold 1', division: 'Gold', level: 1, retainFloor: 100, nextTier: 'Gold 2', promoteThreshold: 165 },
-  { tier: 'Gold 2', division: 'Gold', level: 2, retainFloor: 135, nextTier: 'Gold 3', promoteThreshold: 205 },
-  { tier: 'Gold 3', division: 'Gold', level: 3, retainFloor: 175, nextTier: 'Platinum 1', promoteThreshold: 250 },
-  { tier: 'Platinum 1', division: 'Platinum', level: 1, retainFloor: 215, nextTier: 'Platinum 2', promoteThreshold: 290 },
-  { tier: 'Platinum 2', division: 'Platinum', level: 2, retainFloor: 255, nextTier: 'Platinum 3', promoteThreshold: 330 },
-  { tier: 'Platinum 3', division: 'Platinum', level: 3, retainFloor: 295, nextTier: null, promoteThreshold: null },
+  { tier: 'Bronze 1', division: 'Bronze', level: 1, retainFloor: 0, nextTier: 'Bronze 2', promoteThreshold: 100 },
+  { tier: 'Bronze 2', division: 'Bronze', level: 2, retainFloor: 70, nextTier: 'Bronze 3', promoteThreshold: 140 },
+  { tier: 'Bronze 3', division: 'Bronze', level: 3, retainFloor: 110, nextTier: 'Gold 1', promoteThreshold: 180 },
+  { tier: 'Gold 1', division: 'Gold', level: 1, retainFloor: 150, nextTier: 'Gold 2', promoteThreshold: 220 },
+  { tier: 'Gold 2', division: 'Gold', level: 2, retainFloor: 190, nextTier: 'Gold 3', promoteThreshold: 260 },
+  { tier: 'Gold 3', division: 'Gold', level: 3, retainFloor: 230, nextTier: 'Platinum 1', promoteThreshold: 300 },
+  { tier: 'Platinum 1', division: 'Platinum', level: 1, retainFloor: 270, nextTier: 'Platinum 2', promoteThreshold: 340 },
+  { tier: 'Platinum 2', division: 'Platinum', level: 2, retainFloor: 310, nextTier: 'Platinum 3', promoteThreshold: 380 },
+  { tier: 'Platinum 3', division: 'Platinum', level: 3, retainFloor: 340, nextTier: null, promoteThreshold: null },
 ];
 
 export function normalizeRankTier(raw: string | null | undefined): RankTier {
@@ -713,8 +713,8 @@ export function getWeeklyRankGuidance(
       demotesTo,
       statusLine:
         weeklyPoints >= def.retainFloor
-          ? `Top tier secured for Sunday reset (${def.retainFloor}+ pts met)`
-          : `Need ${toRetain} more pts by Sunday to stay in ${def.tier} (else ${demotesTo})`,
+          ? `Top tier secured (${def.retainFloor}+ pts met)`
+          : `Need ${toRetain} more pts to keep ${def.tier}`,
       targetLabel: `Stay in ${def.tier}`,
       targetPoints: def.retainFloor,
       progressPct: Math.min(100, Math.round((weeklyPoints / def.retainFloor) * 100)),
@@ -727,13 +727,13 @@ export function getWeeklyRankGuidance(
 
   let statusLine: string;
   if (weeklyPoints >= def.promoteThreshold) {
-    statusLine = `Promotion to ${def.nextTier} secured for Sunday reset (${def.promoteThreshold}+ pts met)`;
+    statusLine = `Promotion to ${def.nextTier} secured (${def.promoteThreshold}+ pts met)`;
   } else if (belowFloor && demotesTo) {
-    statusLine = `Need ${pointsToRetain} pts to stay in ${def.tier} (else ${demotesTo}) · ${pointsToNextTier} pts to ${def.nextTier}`;
+    statusLine = `Need ${pointsToRetain} pts to keep ${def.tier} · ${pointsToNextTier} pts to ${def.nextTier}`;
   } else if (safeIdx === 0) {
-    statusLine = `${pointsToNextTier} pts needed to promote to ${def.nextTier} (no demotion below Bronze 1)`;
+    statusLine = `${pointsToNextTier} pts needed to promote to ${def.nextTier}`;
   } else {
-    statusLine = `${def.tier} floor met (${def.retainFloor}+ pts) · ${pointsToNextTier} pts to ${def.nextTier}`;
+    statusLine = `Tier secured (${def.retainFloor}+ pts) · ${pointsToNextTier} pts to ${def.nextTier}`;
   }
 
   const targetLabel = belowFloor ? `Stay in ${def.tier}` : `Promote to ${def.nextTier}`;
@@ -766,7 +766,7 @@ export function buildFallbackLeaderboard(
       uid: 'local_bench_1',
       displayName: 'Maya R.',
       weekKey,
-      weeklyPoints: 295,
+      weeklyPoints: 325,
       totalPoints: 1080,
       currentStreak: 6,
       rankTier: 'Platinum 2',
@@ -776,7 +776,7 @@ export function buildFallbackLeaderboard(
       uid: 'local_bench_2',
       displayName: 'Kenji T.',
       weekKey,
-      weeklyPoints: 215,
+      weeklyPoints: 245,
       totalPoints: 740,
       currentStreak: 5,
       rankTier: 'Gold 3',
@@ -786,7 +786,7 @@ export function buildFallbackLeaderboard(
       uid: 'local_bench_3',
       displayName: 'Elena S.',
       weekKey,
-      weeklyPoints: 145,
+      weeklyPoints: 175,
       totalPoints: 490,
       currentStreak: 4,
       rankTier: 'Gold 1',
@@ -796,7 +796,7 @@ export function buildFallbackLeaderboard(
       uid: 'local_bench_4',
       displayName: 'Devon K.',
       weekKey,
-      weeklyPoints: 90,
+      weeklyPoints: 120,
       totalPoints: 280,
       currentStreak: 2,
       rankTier: 'Bronze 3',
@@ -806,7 +806,7 @@ export function buildFallbackLeaderboard(
       uid: 'local_bench_5',
       displayName: 'Samir P.',
       weekKey,
-      weeklyPoints: 45,
+      weeklyPoints: 85,
       totalPoints: 165,
       currentStreak: 1,
       rankTier: 'Bronze 2',

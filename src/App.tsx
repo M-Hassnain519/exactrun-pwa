@@ -33,10 +33,15 @@ import {
 import {
   backupMissingAdClaimsToCloud,
   backupRunsToCloud,
+  clearAuthSessionHint,
   deleteCloudRun,
   fetchCloudProfile,
+  GoogleSignInError,
+  resolveStartupAuthState,
   restoreAdClaimsFromCloud,
   restoreRunsFromCloud,
+  retryTransient,
+  saveAuthSessionHint,
   signInWithGoogle,
   signOutAccount,
   syncGamificationToCloud,
@@ -196,6 +201,19 @@ export default function App() {
   const [splits500m, setSplits500m] = useState<SplitRecord[]>(() =>
     restoredSession ? restoredSession.splits500m : []
   );
+  const [liveAvgPaceSecPerKm, setLiveAvgPaceSecPerKm] = useState<number | null>(() => {
+    if (!restoredSession) return null;
+    const savedSmooth = restoredSession.processor.smoothedAvgPaceSecPerKm;
+    if (typeof savedSmooth === 'number' && Number.isFinite(savedSmooth) && savedSmooth > 0) {
+      return savedSmooth;
+    }
+    const dist = restoredSession.processor.totalDistanceMeters;
+    const movingSec = (restoredSession.processor.movingTimeMs ?? 0) / 1000;
+    if (dist >= 50 && movingSec >= 10) {
+      return movingSec / (dist / 1000);
+    }
+    return null;
+  });
   const [activeSplitBanner, setActiveSplitBanner] = useState<SplitRecord | null>(null);
 
   // Refs for real-time GPS event handlers without stale closures
@@ -244,10 +262,14 @@ export default function App() {
   const userRef = useRef<User | null>(null);
   const profileRef = useRef<RunnerProfile>(profile);
   const lastAutoRestoredUidRef = useRef<string | null>(null);
+  const startupAuthResolvedRef = useRef(false);
+  const pendingCloudSyncRef = useRef(false);
+  const syncInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!restoredSession) return;
     processorRef.current.restoreSnapshot(restoredSession.processor);
+    setLiveAvgPaceSecPerKm(processorRef.current.getDynamicAvgPaceSecPerKm());
     if (!restoredSession.isPaused && document.visibilityState === 'visible') {
       void wakeLockRef.current.acquire().then((locked) => setWakeLockActive(locked));
     }
@@ -277,66 +299,195 @@ export default function App() {
     profileRef.current = profile;
   }, [profile]);
 
-  // Listen to optional Google Auth state and auto-sync runs & profile when signed in
+  const performCloudSyncForUser = useCallback(async (activeUser: User) => {
+    // Never interrupt or stall an active GPS live run; defer sync until run completes/exits
+    if (screenRef.current === 'live') {
+      pendingCloudSyncRef.current = true;
+      return;
+    }
+    if (syncInFlightRef.current) {
+      pendingCloudSyncRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    setAuthError(null);
+
+    try {
+      await activeUser.getIdToken(false).catch(() => {});
+
+      const localCurrent = loadRunHistory();
+      const localAds = loadRewardedAdClaims();
+
+      const { mergedRuns } = await retryTransient(() =>
+        restoreRunsFromCloud(activeUser.uid, localCurrent)
+      );
+      const mergedAdClaims = await retryTransient(() =>
+        restoreAdClaimsFromCloud(activeUser.uid, localAds)
+      );
+      setRuns(mergedRuns);
+
+      await retryTransient(() => backupRunsToCloud(activeUser.uid, mergedRuns));
+      await retryTransient(() =>
+        backupMissingAdClaimsToCloud(activeUser.uid, mergedAdClaims)
+      );
+
+      const { state: nextGamification } = reconcileGamificationFromRuns(
+        mergedRuns,
+        new Date(),
+        mergedAdClaims
+      );
+      setGamification(nextGamification);
+
+      await retryTransient(() =>
+        syncGamificationToCloud(
+          activeUser.uid,
+          activeUser.displayName,
+          nextGamification
+        )
+      );
+
+      const cloudProfile = await retryTransient(() =>
+        fetchCloudProfile(activeUser.uid)
+      );
+      if (cloudProfile) {
+        const savedProfile = saveRunnerProfile(cloudProfile);
+        setProfile(savedProfile);
+      } else {
+        await retryTransient(() =>
+          syncProfileToCloud(activeUser.uid, profileRef.current)
+        );
+      }
+
+      lastAutoRestoredUidRef.current = activeUser.uid;
+      pendingCloudSyncRef.current = false;
+      setAuthError(null);
+    } catch {
+      pendingCloudSyncRef.current = true;
+      const offline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+      setAuthError(
+        offline
+          ? 'Offline right now. Local data is safe and will sync automatically when reconnected.'
+          : 'Cloud sync paused temporarily. Local data remains safe and will retry automatically.'
+      );
+    } finally {
+      syncInFlightRef.current = false;
+      setIsSyncing(false);
+    }
+  }, []);
+
+  // Persist and restore Firebase Auth state reliably across refreshes, tabs, and PWAs
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    let active = true;
+
+    const applySignedInUser = (nextUser: User) => {
       setUser(nextUser);
       userRef.current = nextUser;
       setAuthReady(true);
-
-      if (!nextUser) {
-        lastAutoRestoredUidRef.current = null;
-        return;
-      }
-
-      if (lastAutoRestoredUidRef.current === nextUser.uid) {
-        return;
-      }
-      lastAutoRestoredUidRef.current = nextUser.uid;
-      setIsSyncing(true);
       setAuthError(null);
-      try {
-        const localCurrent = loadRunHistory();
-        const localAds = loadRewardedAdClaims();
-        const { mergedRuns } = await restoreRunsFromCloud(
-          nextUser.uid,
-          localCurrent
-        );
-        const mergedAdClaims = await restoreAdClaimsFromCloud(
-          nextUser.uid,
-          localAds
-        );
-        setRuns(mergedRuns);
-        await backupRunsToCloud(nextUser.uid, mergedRuns);
-        await backupMissingAdClaimsToCloud(nextUser.uid, mergedAdClaims);
-        const { state: nextGamification } = reconcileGamificationFromRuns(
-          mergedRuns,
-          new Date(),
-          mergedAdClaims
-        );
-        setGamification(nextGamification);
-        await syncGamificationToCloud(
-          nextUser.uid,
-          nextUser.displayName,
-          nextGamification
-        );
+      saveAuthSessionHint(nextUser.uid);
 
-        const cloudProfile = await fetchCloudProfile(nextUser.uid);
-        if (cloudProfile) {
-          const savedProfile = saveRunnerProfile(cloudProfile);
-          setProfile(savedProfile);
-        } else {
-          await syncProfileToCloud(nextUser.uid, profileRef.current);
-        }
-      } catch {
-        setAuthError('Could not complete automatic cloud sync. Local data remains safe.');
-      } finally {
-        setIsSyncing(false);
+      if (
+        lastAutoRestoredUidRef.current !== nextUser.uid ||
+        pendingCloudSyncRef.current
+      ) {
+        void performCloudSyncForUser(nextUser);
+      }
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      if (!active) return;
+
+      if (nextUser) {
+        applySignedInUser(nextUser);
+        return;
+      }
+
+      // Wait for authStateReady + redirect result before concluding user is in Guest Mode
+      if (!startupAuthResolvedRef.current) {
+        return;
+      }
+
+      setUser(null);
+      userRef.current = null;
+      setAuthReady(true);
+      lastAutoRestoredUidRef.current = null;
+      pendingCloudSyncRef.current = false;
+      clearAuthSessionHint();
+    });
+
+    void resolveStartupAuthState().then(({ user: resolvedUser, redirectErrorCode }) => {
+      startupAuthResolvedRef.current = true;
+      if (!active) return;
+
+      if (resolvedUser) {
+        applySignedInUser(resolvedUser);
+        return;
+      }
+
+      setUser(null);
+      userRef.current = null;
+      setAuthReady(true);
+      lastAutoRestoredUidRef.current = null;
+      pendingCloudSyncRef.current = false;
+      clearAuthSessionHint();
+
+      if (redirectErrorCode) {
+        setAuthError(
+          redirectErrorCode === 'auth/network-request-failed'
+            ? 'Connection interrupted during Google Sign-In. Local runs are saved — please try again.'
+            : 'Could not finish Google Sign-In redirect. Local runs remain safe.'
+        );
       }
     });
 
-    return unsubscribe;
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [performCloudSyncForUser]);
+
+  // Recover pending cloud syncs and gently refresh auth token on tab return or reconnect
+  useEffect(() => {
+    const handleSessionAndSyncRecovery = () => {
+      const activeUser = userRef.current;
+      if (!activeUser) return;
+
+      void activeUser.getIdToken(false).catch(() => {});
+
+      if (
+        screenRef.current !== 'live' &&
+        (pendingCloudSyncRef.current || lastAutoRestoredUidRef.current !== activeUser.uid)
+      ) {
+        void performCloudSyncForUser(activeUser);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleSessionAndSyncRecovery();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleSessionAndSyncRecovery);
+    window.addEventListener('online', handleSessionAndSyncRecovery);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleSessionAndSyncRecovery);
+      window.removeEventListener('online', handleSessionAndSyncRecovery);
+    };
+  }, [performCloudSyncForUser]);
+
+  // Flush any deferred cloud sync once an active live run finishes or returns to other tabs
+  useEffect(() => {
+    if (screen !== 'live' && pendingCloudSyncRef.current && userRef.current) {
+      void performCloudSyncForUser(userRef.current);
+    }
+  }, [screen, performCloudSyncForUser]);
 
   const persistCurrentRunSnapshot = useCallback(() => {
     if (screenRef.current !== 'live') return;
@@ -407,6 +558,9 @@ export default function App() {
       );
 
       setDistanceMeters(result.totalDistanceMeters);
+      if (result.accepted) {
+        setLiveAvgPaceSecPerKm(result.avgPaceSecPerKm);
+      }
 
       if (result.accepted) {
         const updatedRoute = processorRef.current
@@ -460,9 +614,10 @@ export default function App() {
         const completedKm = Math.floor(newDistMeters / 1000);
         if (completedKm > lastRecordedKmRef.current) {
           const avgPaceNow =
-            newDistMeters >= 20 && nowElapsedSec > 0
+            result.avgPaceSecPerKm ??
+            (newDistMeters >= 50 && nowElapsedSec >= 10
               ? nowElapsedSec / (newDistMeters / 1000)
-              : null;
+              : null);
           let latestCompletedSplit: SplitRecord | null = null;
 
           while (lastRecordedKmRef.current < completedKm) {
@@ -696,7 +851,7 @@ export default function App() {
     };
   }, [requestInitialOrRetryGps]);
 
-  // Wall-clock elapsed timer + periodic active session backup while live
+  // Wall-clock elapsed timer, live GPS stall watchdog, and periodic active session backup
   useEffect(() => {
     if (screen !== 'live') return;
     const timer = window.setInterval(() => {
@@ -705,11 +860,19 @@ export default function App() {
     const snapshotTimer = window.setInterval(() => {
       persistCurrentRunSnapshot();
     }, 5000);
+    const gpsWatchdogTimer = window.setInterval(() => {
+      if (isPausedRef.current) return;
+      const sinceLastGpsMs = Date.now() - lastGpsEventMsRef.current;
+      if (lastGpsEventMsRef.current > 0 && sinceLastGpsMs > 12_000) {
+        refreshGpsOnForeground();
+      }
+    }, 8000);
     return () => {
       window.clearInterval(timer);
       window.clearInterval(snapshotTimer);
+      window.clearInterval(gpsWatchdogTimer);
     };
-  }, [screen, getCurrentElapsedSec, persistCurrentRunSnapshot]);
+  }, [screen, getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground]);
 
   // Background & screen-off lifecycle: snapshot, graceful Wake Lock release, and foreground GPS/time resync
   useEffect(() => {
@@ -775,6 +938,7 @@ export default function App() {
 
     setDistanceMeters(0);
     setElapsedSec(0);
+    setLiveAvgPaceSecPerKm(null);
     setRoute([]);
     setSplits([]);
     setSplits500m([]);
@@ -936,8 +1100,13 @@ export default function App() {
         ? Math.min(...finalSplits.map((s) => s.paceSecPerKm))
         : null;
 
+    const finalMovingSec = processorRef.current.getMovingTimeSec();
+    const effectivePaceSec =
+      finalMovingSec >= 10 ? finalMovingSec : finalDurationSec;
     const avgPaceSecPerKm =
-      finalDistanceKm >= 0.02 ? finalDurationSec / finalDistanceKm : null;
+      finalDistanceKm >= 0.05 && effectivePaceSec >= 10
+        ? effectivePaceSec / finalDistanceKm
+        : null;
     const roundedDistanceKm = Number(finalDistanceKm.toFixed(3));
     const calories = calculateRunCalories(
       roundedDistanceKm,
@@ -994,14 +1163,17 @@ export default function App() {
     const activeUser = userRef.current;
     if (activeUser) {
       void Promise.all([
-        syncSingleRunToCloud(activeUser.uid, record),
-        syncGamificationToCloud(
-          activeUser.uid,
-          activeUser.displayName,
-          nextGamification
+        retryTransient(() => syncSingleRunToCloud(activeUser.uid, record)),
+        retryTransient(() =>
+          syncGamificationToCloud(
+            activeUser.uid,
+            activeUser.displayName,
+            nextGamification
+          )
         ),
       ]).catch(() => {
-        setAuthError('Run saved locally. Cloud backup will retry when online.');
+        pendingCloudSyncRef.current = true;
+        setAuthError('Run saved locally. Cloud backup will retry automatically when online.');
       });
     }
   }, [targetKm]);
@@ -1022,8 +1194,9 @@ export default function App() {
       setSelectedRun({ ...selectedRun, title });
     }
     if (userRef.current) {
-      void updateCloudRunTitle(userRef.current.uid, id, title).catch(() => {
-        // Non-blocking background sync
+      const uid = userRef.current.uid;
+      void retryTransient(() => updateCloudRunTitle(uid, id, title)).catch(() => {
+        pendingCloudSyncRef.current = true;
       });
     }
   };
@@ -1069,12 +1242,15 @@ export default function App() {
     }
 
     if (userRef.current) {
-      void updateCloudRunMetrics(userRef.current.uid, id, {
-        distanceKm: cleanDistanceKm,
-        avgPaceSecPerKm: nextAvgPace,
-        calories: nextCalories,
-      }).catch(() => {
-        // Non-blocking background sync
+      const uid = userRef.current.uid;
+      void retryTransient(() =>
+        updateCloudRunMetrics(uid, id, {
+          distanceKm: cleanDistanceKm,
+          avgPaceSecPerKm: nextAvgPace,
+          calories: nextCalories,
+        })
+      ).catch(() => {
+        pendingCloudSyncRef.current = true;
       });
     }
   };
@@ -1119,8 +1295,9 @@ export default function App() {
     const saved = saveRunnerProfile(nextProfile);
     setProfile(saved);
     if (userRef.current) {
-      void syncProfileToCloud(userRef.current.uid, saved).catch(() => {
-        // Non-blocking background sync
+      const uid = userRef.current.uid;
+      void retryTransient(() => syncProfileToCloud(uid, saved)).catch(() => {
+        pendingCloudSyncRef.current = true;
       });
     }
   };
@@ -1146,14 +1323,16 @@ export default function App() {
       const activeUser = userRef.current;
       if (activeUser) {
         void Promise.all([
-          syncSingleAdClaimToCloud(activeUser.uid, claim),
-          syncGamificationToCloud(
-            activeUser.uid,
-            activeUser.displayName,
-            nextGamification
+          retryTransient(() => syncSingleAdClaimToCloud(activeUser.uid, claim)),
+          retryTransient(() =>
+            syncGamificationToCloud(
+              activeUser.uid,
+              activeUser.displayName,
+              nextGamification
+            )
           ),
         ]).catch(() => {
-          // Non-blocking background sync; local claim remains intact
+          pendingCloudSyncRef.current = true;
         });
       }
     },
@@ -1261,19 +1440,46 @@ export default function App() {
     setAuthError(null);
     setIsSyncing(true);
     try {
-      await signInWithGoogle();
+      const outcome = await signInWithGoogle();
+      if (outcome.status === 'redirecting') {
+        // Browser will navigate to Google and restore on return via resolveStartupAuthState
+        return;
+      }
+      if (outcome.status === 'cancelled') {
+        setAuthError('Sign-in was cancelled before completing.');
+        setIsSyncing(false);
+        return;
+      }
+
+      // Signed in cleanly: ensure UI and cloud sync proceed even if listener raced
+      setUser(outcome.user);
+      userRef.current = outcome.user;
+      setAuthReady(true);
+      saveAuthSessionHint(outcome.user.uid);
+      if (
+        lastAutoRestoredUidRef.current !== outcome.user.uid &&
+        !syncInFlightRef.current
+      ) {
+        await performCloudSyncForUser(outcome.user);
+      } else if (!syncInFlightRef.current) {
+        setIsSyncing(false);
+      }
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message.includes('popup-closed-by-user')
-          ? 'Sign-in was cancelled before completing.'
-          : 'Unable to sign in with Google right now. You can keep using ExactRun in Guest mode.';
-      setAuthError(msg);
+      if (err instanceof GoogleSignInError) {
+        setAuthError(err.message);
+      } else {
+        setAuthError(
+          'Unable to complete Google Sign-In right now. Local data remains safe in Guest mode.'
+        );
+      }
       setIsSyncing(false);
     }
   };
 
   const handleSignOut = async () => {
     setAuthError(null);
+    pendingCloudSyncRef.current = false;
+    lastAutoRestoredUidRef.current = null;
     try {
       await signOutAccount();
     } catch {
@@ -1282,10 +1488,7 @@ export default function App() {
   };
 
   const aggregateStats = useMemo(() => computeAggregateStats(runs), [runs]);
-  const avgPaceLive =
-    distanceMeters >= 20 && elapsedSec > 0
-      ? elapsedSec / (distanceMeters / 1000)
-      : null;
+  const avgPaceLive = liveAvgPaceSecPerKm;
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] text-slate-900 dark:bg-[#0B111E] dark:text-slate-100">

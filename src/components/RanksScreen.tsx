@@ -19,7 +19,6 @@ import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
 import {
   buildFallbackLeaderboard,
   DAILY_RUN_POINTS_CAP,
-  getRankDefinition,
   getWeekRangeLabel,
   getWeeklyRankGuidance,
   LEADERBOARD_UNLOCK_POINTS,
@@ -104,7 +103,6 @@ export function RanksScreen({
   const [rulesExpanded, setRulesExpanded] = useState(false);
 
   const weekLabel = getWeekRangeLabel(gamification.currentWeekKey);
-  const currentDef = getRankDefinition(gamification.rankTier);
   const guidance = getWeeklyRankGuidance(
     gamification.rankTier,
     gamification.weeklyPoints
@@ -186,7 +184,7 @@ export function RanksScreen({
             Weekly Ranks &amp; Standings
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Cycle {weekLabel} (Mon–Sun) · 10 pts/km verified GPS (50/day cap) · +5 streak bonus · +3/ad (max 3/day)
+            Week {weekLabel} · Mon–Sun
           </p>
         </div>
 
@@ -204,28 +202,21 @@ export function RanksScreen({
         aria-label="Current rank, points, and daily streak"
         className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
           <div className="flex items-center gap-3.5">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
               <RankIcon tier={gamification.rankTier} className="h-6 w-6" />
             </div>
             <div>
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Current Weekly Rank (Tier {currentTierIndex + 1} of 9)
+                Current Rank · Tier {currentTierIndex + 1} of 9
               </div>
-              <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
-                <span
-                  className={`font-display text-2xl font-bold sm:text-3xl ${getRankTextColor(
-                    gamification.rankTier
-                  )}`}
-                >
-                  {gamification.rankTier}
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {guidance.nextTier
-                    ? `Next: ${guidance.nextTier} (${currentDef.promoteThreshold} pts)`
-                    : 'Top division tier'}
-                </span>
+              <div
+                className={`mt-0.5 font-display text-2xl font-bold sm:text-3xl ${getRankTextColor(
+                  gamification.rankTier
+                )}`}
+              >
+                {gamification.rankTier}
               </div>
             </div>
           </div>
@@ -233,20 +224,20 @@ export function RanksScreen({
           <button
             type="button"
             onClick={() => setRulesExpanded((v) => !v)}
-            className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {rulesExpanded ? 'Hide Rules' : 'Scoring & Reset Rules'}
+            {rulesExpanded ? 'Hide Rules' : 'Rules'}
           </button>
         </div>
 
         {/* Next Tier / Floor Progress */}
-        <div className="mt-5">
+        <div className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-800 dark:text-slate-100">
               {guidance.targetLabel}
             </span>
             <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-              {gamification.weeklyPoints} / {guidance.targetPoints} weekly pts
+              {gamification.weeklyPoints} / {guidance.targetPoints} pts
             </span>
           </div>
           <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -260,7 +251,7 @@ export function RanksScreen({
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>{guidance.statusLine}</span>
             <span>
-              Sunday evaluation:{' '}
+              Projected:{' '}
               <strong className={getRankTextColor(guidance.projectedEndOfWeekRank)}>
                 {guidance.projectedEndOfWeekRank}
               </strong>
@@ -268,7 +259,7 @@ export function RanksScreen({
           </div>
           {gamification.lastWeekOutcome && (
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-              Previous week ({getWeekRangeLabel(gamification.lastWeekOutcome.weekKey)}):{' '}
+              Last week ({getWeekRangeLabel(gamification.lastWeekOutcome.weekKey)}):{' '}
               <span className="font-mono font-semibold tabular-nums">
                 {gamification.lastWeekOutcome.points} pts
               </span>{' '}
@@ -284,7 +275,7 @@ export function RanksScreen({
         <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-3 dark:border-slate-800">
           <div>
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Total Verified Points
+              Total Points
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
@@ -295,7 +286,7 @@ export function RanksScreen({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Today: {gamification.todayRunPoints} / {DAILY_RUN_POINTS_CAP} run pts · {gamification.todayAdsWatched}/3 ads (+{gamification.todayAdPoints} pts)
+              Today: {gamification.todayRunPoints}/{DAILY_RUN_POINTS_CAP} run · {gamification.todayAdsWatched}/3 ads
             </p>
             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <div
@@ -307,7 +298,7 @@ export function RanksScreen({
 
           <div>
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Weekly Points (Mon–Sun)
+              Weekly Points
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="font-mono text-3xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
@@ -318,9 +309,7 @@ export function RanksScreen({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {guidance.nextTier
-                ? `${guidance.pointsToNextTier} pts needed for ${guidance.nextTier}`
-                : 'Top tier threshold active'}
+              Resets every Sunday night
             </p>
           </div>
 
@@ -345,8 +334,8 @@ export function RanksScreen({
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {gamification.todayQualifiedStreak
-                ? 'Today qualified (+5 bonus pts earned)'
-                : 'Run 2.0+ km today for +5 bonus pts'}
+                ? 'Today qualified (+5 pts)'
+                : '2.0+ km today for +5 pts'}
             </p>
           </div>
         </div>
@@ -357,16 +346,16 @@ export function RanksScreen({
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div className="space-y-1.5">
                 <p>
-                  <strong>Verified Distance Points:</strong> Earn 10 pts per 1.0 km of verified GPS distance (fractional supported, capped at 50 running pts / 5.0 km per day). Post-run manual distance edits recalculate pace and calories only and never grant extra points.
+                  <strong>Verified Distance:</strong> 10 pts/km (max 50 pts / 5.0 km per day). Manual edits do not add points.
                 </p>
                 <p>
-                  <strong>Daily Streak Bonus:</strong> Complete 2.0+ km in a verified GPS run on consecutive calendar days for +5 bonus pts once per qualifying day.
+                  <strong>Daily Streak:</strong> +5 pts once per day for a 2.0+ km verified run.
                 </p>
                 <p>
-                  <strong>Rewarded Ad Bonus (Optional):</strong> Watch up to 3 user-initiated rewarded ads per calendar day on Profile (+3 pts each, up to +9 pts/day), kept completely separate from your 50 pts/day running cap.
+                  <strong>Rewarded Ads:</strong> Up to 3 optional ads/day on Profile (+3 pts each, max +9 pts/day).
                 </p>
                 <p>
-                  <strong>Weekly 9-Tier Reset (Mon–Sun):</strong> Meet or exceed the next tier threshold to promote 1 tier at week&apos;s end. Stay above your current tier&apos;s minimum floor to hold rank, or step down 1 tier if below floor (never drops below Bronze 1).
+                  <strong>Weekly 9-Tier Cycle:</strong> Evaluates every Sunday (Mon–Sun). Hit the promotion threshold to advance 1 tier, or stay above the floor to hold rank.
                 </p>
               </div>
             </div>
@@ -379,45 +368,32 @@ export function RanksScreen({
         aria-label="9-tier weekly rank ladder"
         className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              9-Tier Progression Ladder
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Promote at week&apos;s end by hitting the next threshold; stay at or above the floor to keep your tier.
-            </p>
-          </div>
-          <span className="font-mono text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-            Bronze 1–3 · Gold 1–3 · Platinum 1–3
-          </span>
+        <div className="border-b border-slate-100 pb-3.5 dark:border-slate-800">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            Rank Progression Ladder
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Step up 1 tier at week&apos;s end when you reach the promotion target, or stay above the floor to hold your tier.
+          </p>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
           {DIVISION_GROUPS.map((group) => (
-            <div
-              key={group.division}
-              className="space-y-2.5"
-            >
+            <div key={group.division} className="space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <RankIcon tier={`${group.division} 1` as RankTier} className="h-4 w-4" />
-                <span className={group.headingColor}>{group.division} Division</span>
+                <span className={group.headingColor}>{group.division}</span>
               </div>
 
               <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/60">
                 {group.tiers.map((item) => {
                   const isCurrent = item.tier === gamification.rankTier;
-                  const tierIdx = RANK_TIERS.findIndex((t) => t.tier === item.tier);
-                  const prevTierName =
-                    tierIdx > 0 ? RANK_TIERS[tierIdx - 1].tier : null;
 
                   return (
                     <div
                       key={item.tier}
-                      className={`px-3.5 py-3 transition-colors first:rounded-t-xl last:rounded-b-xl ${
-                        isCurrent
-                          ? 'bg-emerald-50/90 dark:bg-emerald-950/40'
-                          : ''
+                      className={`px-3.5 py-2.5 transition-colors first:rounded-t-xl last:rounded-b-xl ${
+                        isCurrent ? 'bg-emerald-50/90 dark:bg-emerald-950/40' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -429,30 +405,25 @@ export function RanksScreen({
                           }`}
                         >
                           {item.tier}
+                          {isCurrent && (
+                            <span className="ml-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              · Current
+                            </span>
+                          )}
                         </span>
-                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                          {isCurrent
-                            ? 'Current Tier'
-                            : item.promoteThreshold !== null
-                            ? `Next: ${item.promoteThreshold}+ pts`
-                            : `Floor: ${item.retainFloor}+ pts`}
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                          {item.promoteThreshold !== null
+                            ? `Promote: ${item.promoteThreshold}+`
+                            : `Hold: ${item.retainFloor}+`}
                         </span>
                       </div>
 
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>
-                          {item.retainFloor === 0
-                            ? 'No demotion below Bronze 1'
-                            : `Keep: ${item.retainFloor}+ pts (else ${prevTierName})`}
-                        </span>
-                        {item.nextTier && item.promoteThreshold !== null && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              Promote ({item.nextTier}): {item.promoteThreshold}+ pts
-                            </span>
-                          </>
-                        )}
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.promoteThreshold === null
+                          ? 'Top division tier'
+                          : item.retainFloor === 0
+                          ? 'Starting tier · No demotion'
+                          : `Keep tier: ${item.retainFloor}+ pts`}
                       </div>
                     </div>
                   );
@@ -479,7 +450,7 @@ export function RanksScreen({
                   Leaderboard Locked
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Unlock weekly standings permanently by completing either milestone below:
+                  Unlock weekly standings with either milestone:
                 </p>
               </div>
             </div>
@@ -488,10 +459,10 @@ export function RanksScreen({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-700 dark:text-slate-200">
-                    3 Consecutive Days (2.0+ km/day)
+                    3-Day Streak (2.0+ km/day)
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {unlockStreakVal} / {LEADERBOARD_UNLOCK_STREAK_DAYS} days
+                    {unlockStreakVal} / {LEADERBOARD_UNLOCK_STREAK_DAYS}
                   </span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -505,10 +476,10 @@ export function RanksScreen({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-700 dark:text-slate-200">
-                    Total Points (15 pts)
+                    Total Points
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {unlockPointsVal} / {LEADERBOARD_UNLOCK_POINTS} pts
+                    {unlockPointsVal} / {LEADERBOARD_UNLOCK_POINTS}
                   </span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -531,8 +502,8 @@ export function RanksScreen({
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {boardSource === 'cloud'
-                      ? `Live cloud standings · ${weekLabel}`
-                      : `Local benchmark standings · ${weekLabel}${user ? '' : ' · Sign in on Profile to sync live rankings'}`}
+                      ? `Live standings · ${weekLabel}`
+                      : `Local standings · ${weekLabel}${user ? '' : ' · Sign in on Profile for live rankings'}`}
                   </p>
                 </div>
               </div>
@@ -558,7 +529,7 @@ export function RanksScreen({
                   <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <th className="py-2 pr-3">#</th>
                     <th className="py-2 pr-3">Runner</th>
-                    <th className="py-2 pr-3">Rank Tier</th>
+                    <th className="py-2 pr-3">Tier</th>
                     <th className="py-2 pr-3 text-right">Streak</th>
                     <th className="py-2 text-right">Weekly Pts</th>
                   </tr>
