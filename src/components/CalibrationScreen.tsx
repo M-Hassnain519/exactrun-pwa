@@ -71,7 +71,7 @@ export function CalibrationScreen({
                 Ready to Run
               </h1>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Lock GPS, pick a target, and start moving.
+                Lock GPS, pick a target, and record every exact run with ExactRun.
               </p>
             </div>
 

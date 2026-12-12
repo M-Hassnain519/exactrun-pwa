@@ -2,7 +2,7 @@
   "id": "/",
   "name": "ExactRun",
   "short_name": "ExactRun",
-  "description": "Precision GPS running and pace tracker with multi-layer anti-drift filtering, Kalman coordinate smoothing, live OpenStreetMap routing, and 1 km split alerts.",
+  "description": "Track every exact run with ExactRun, a precision GPS running and pace tracker featuring anti-drift filtering, live OpenStreetMap routes, and 1 km split alerts.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
