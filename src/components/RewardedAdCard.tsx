@@ -22,12 +22,14 @@ interface RewardedAdCardProps {
   todayAdsWatched: number;
   todayAdPoints: number;
   onRewardedAdClaimed: (result: RewardedAdCompletionResult) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function RewardedAdCard({
   todayAdsWatched,
   todayAdPoints,
   onRewardedAdClaimed,
+  onModalOpenChange,
 }: RewardedAdCardProps) {
   const [activeAdSession, setActiveAdSession] =
     useState<RewardedAdSession | null>(null);
@@ -89,9 +91,11 @@ export function RewardedAdCard({
         return;
       }
 
+      onModalOpenChange?.(true);
       setActiveAdSession(session);
     } catch {
       setActiveAdSession(null);
+      onModalOpenChange?.(false);
       setAdFeedback({
         type: 'info',
         text: 'Could not load rewarded ad right now.',
@@ -101,6 +105,7 @@ export function RewardedAdCard({
 
   const handleCompleteAdModal = (result: RewardedAdCompletionResult) => {
     setActiveAdSession(null);
+    onModalOpenChange?.(false);
     if (!result.completed) {
       setAdFeedback({
         type: 'info',
@@ -117,6 +122,7 @@ export function RewardedAdCard({
 
   const handleCancelAdModalEarly = () => {
     setActiveAdSession(null);
+    onModalOpenChange?.(false);
     setAdFeedback({
       type: 'info',
       text: 'Ad closed early — 0 points awarded.',

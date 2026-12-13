@@ -6,6 +6,7 @@ import { RunnerProfile, RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 import { calculateRunCalories } from '../utils/profile';
 import { AggregateStats } from '../utils/storage';
+import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip } from './CloudSyncStrip';
 
 interface HistoryScreenProps {
@@ -192,6 +193,9 @@ export function HistoryScreen({
           })}
         </div>
       )}
+
+      {/* Centered 300x250 Banner Ad */}
+      <AdsterraBanner300x250 />
 
       {pendingDeleteRun &&
         (() => {

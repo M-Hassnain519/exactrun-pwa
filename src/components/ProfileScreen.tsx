@@ -16,6 +16,7 @@ import {
   feetInchesToCm,
 } from '../utils/profile';
 import { AppTheme } from '../utils/theme';
+import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip } from './CloudSyncStrip';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
@@ -76,6 +77,7 @@ export function ProfileScreen({
   const [gender, setGender] = useState<RunnerGender>(profile.gender);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPrivacyTerms, setShowPrivacyTerms] = useState(false);
+  const [isRewardModalOpen, setIsRewardModalOpen] = useState(false);
 
   const liveWeight = Math.min(
     350,
@@ -428,7 +430,11 @@ export function ProfileScreen({
         todayAdsWatched={gamification.todayAdsWatched}
         todayAdPoints={gamification.todayAdPoints}
         onRewardedAdClaimed={onRewardedAdClaimed}
+        onModalOpenChange={setIsRewardModalOpen}
       />
+
+      {/* Centered 300x250 Banner Ad */}
+      <AdsterraBanner300x250 enabled={!isRewardModalOpen} />
 
       {/* Profile Footer: Legal & Store Compliance Links */}
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">

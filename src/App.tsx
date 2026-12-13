@@ -1706,9 +1706,9 @@ export default function App() {
           />
         )}
 
-        {(screen === 'history' ||
-          screen === 'ranks' ||
-          screen === 'summary') && <AdsterraBanner300x250 />}
+        {(screen === 'ranks' || screen === 'summary') && (
+          <AdsterraBanner300x250 />
+        )}
       </main>
     </div>
   );
