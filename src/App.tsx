@@ -92,6 +92,7 @@ import {
   checkForAppUpdate,
   clearCachesAndReloadApp,
 } from './utils/versionCheck';
+import AdsterraBanner300x250 from './components/AdsterraBanner300x250';
 import { BrandLogo } from './components/BrandLogo';
 import { CalibrationScreen } from './components/CalibrationScreen';
 import { CountdownOverlay } from './components/CountdownOverlay';
@@ -1704,6 +1705,10 @@ export default function App() {
             onOpenDemo={() => setShowIntro(true)}
           />
         )}
+
+        {(screen === 'history' ||
+          screen === 'ranks' ||
+          screen === 'summary') && <AdsterraBanner300x250 />}
       </main>
     </div>
   );

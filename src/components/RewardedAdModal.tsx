@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Award, CheckCircle2, Play, ShieldAlert, X } from 'lucide-react';
+import { Award, CheckCircle2, ShieldAlert, Timer, X } from 'lucide-react';
 import { isRewardedAdsEnabled } from '../utils/adConfig';
 import {
   RewardedAdCompletionResult,
   RewardedAdSession,
   verifyAndCompleteRewardedAd,
 } from '../utils/adService';
+import AdsterraBanner300x250 from './AdsterraBanner300x250';
 
 interface RewardedAdModalProps {
   session: RewardedAdSession;
@@ -129,14 +130,12 @@ export function RewardedAdModal({
     return null;
   }
 
-  const isPreviewMode = session.mode === 'preview';
-
   const modalContent = (
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-900/70 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Rewarded Ad Player"
+      aria-label="Rewarded Ad Bonus"
     >
       <div className="relative z-[1] flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
         {/* Header */}
@@ -146,9 +145,7 @@ export function RewardedAdModal({
               Rewarded Ad Bonus
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isPreviewMode ? 'Preview Mode · Test Ad' : 'Sponsored Rewarded Slot'}
-              {' · '}
-              Today {todayAdsWatched} / {dailyMaxAds}
+              Sponsored Reward · +{session.rewardPoints} pts · Today {todayAdsWatched} / {dailyMaxAds}
             </p>
           </div>
 
@@ -163,47 +160,41 @@ export function RewardedAdModal({
         </div>
 
         <div className="space-y-4 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0F172A]">
-          {/* Preview / Ad Slot Frame */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center dark:border-slate-800 dark:bg-slate-950">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-600/20 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-950/60 dark:text-emerald-400">
-              {isCompleted ? (
-                <CheckCircle2 className="h-6 w-6" />
-              ) : (
-                <Play className="h-6 w-6" />
-              )}
+          {/* Fixed 300x250 Ad Slot (zero layout shift) */}
+          <AdsterraBanner300x250 enabled reserveSlot />
+
+          {/* Viewing Timer & Progress */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                {isCompleted ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Timer className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span>
+                  {isCompleted
+                    ? `Completed (${totalSec}s)`
+                    : `Viewing ad (${totalSec}s)`}
+                </span>
+              </span>
+              <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                {isCompleted ? 'Ready' : `${remainingSec}s`}
+              </span>
             </div>
 
-            <div className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {isPreviewMode
-                ? 'Preview Rewarded Flow (Non-Monetized)'
-                : session.adUnitId
-                ? `Sponsored Rewarded Slot · ${session.adUnitId}`
-                : 'Sponsored Rewarded Slot'}
-            </div>
-
-            <div className="mt-2 font-mono text-4xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {isCompleted ? '0s' : `${remainingSec}s`}
-            </div>
-
-            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
-              {isCompleted
-                ? `Completed (${totalSec}s). Tap Claim below to add +${session.rewardPoints} points.`
-                : `Watch to completion to unlock +${session.rewardPoints} bonus points.`}
-            </p>
-
-            {/* Progress Bar */}
-            <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
               <div
                 className="h-full rounded-full bg-emerald-600 transition-[width] duration-150 dark:bg-emerald-500"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
 
-            {isPreviewMode && (
-              <p className="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                Preview mode simulates the {totalSec}-second rewarded flow safely before live AdSense/AdMob unit IDs are added.
-              </p>
-            )}
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+              {isCompleted
+                ? `Tap Claim below to add +${session.rewardPoints} bonus points to Total & Weekly Points.`
+                : `Keep this window open for ${remainingSec}s to unlock +${session.rewardPoints} bonus points.`}
+            </p>
           </div>
 
           {!isCompleted && (
@@ -253,3 +244,4 @@ export function RewardedAdModal({
     ? createPortal(modalContent, document.body)
     : modalContent;
 }
+

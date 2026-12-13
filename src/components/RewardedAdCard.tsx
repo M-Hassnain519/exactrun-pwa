@@ -184,9 +184,7 @@ export function RewardedAdCard({
                     adsRemainingToday === 1 ? 'reward' : 'rewards'
                   } left today · Resets at midnight`}
             </span>
-            {!liveAdsConfigured && (
-              <span>Preview mode · Non-monetized test ad</span>
-            )}
+            {!liveAdsConfigured && <span>Sponsored 300×250 reward</span>}
           </div>
 
           {adFeedback && (

@@ -47,11 +47,8 @@ const hasEnvCredentials =
   (isConfiguredId(rawRewardedUnitId) || isConfiguredId(rawImaTagUrl));
 
 export const AD_CONFIG: AdNetworkConfig = {
-  /** Strictly false when VITE_REWARDED_ADS_ENABLED="false"; otherwise auto-enabled only when live credentials exist or explicitly opted in via "true". */
-  enabled:
-    rawEnabledEnv === 'false'
-      ? false
-      : rawEnabledEnv === 'true' || hasEnvCredentials,
+  /** Active by default using the built-in 300x250 rewarded ad flow; set VITE_REWARDED_ADS_ENABLED="false" to disable. */
+  enabled: rawEnabledEnv !== 'false',
   preferredProvider: 'adsense_ima',
   /** Empty placeholder slot: paste your Publisher ID (e.g. ca-pub-...) or set VITE_AD_PUBLISHER_ID */
   publisherId: rawPublisherId,
@@ -85,18 +82,15 @@ export function isRewardedAdsEnabled(config: AdNetworkConfig = AD_CONFIG): boole
   if (rawEnabledEnv === 'false') {
     return false;
   }
-  if (hasNativeAdBridge()) {
-    return true;
-  }
-  return Boolean(config.enabled) && (isLiveAdNetworkConfigured(config) || rawEnabledEnv === 'true');
+  return Boolean(config.enabled) || hasNativeAdBridge() || isLiveAdNetworkConfigured(config);
 }
 
 export function resolveActiveAdMode(config: AdNetworkConfig = AD_CONFIG): AdNetworkMode {
   if (hasNativeAdBridge() && !isLiveAdNetworkConfigured(config)) {
     return 'admob_twa';
   }
-  if (!isLiveAdNetworkConfigured(config)) {
-    return 'preview';
+  if (isLiveAdNetworkConfigured(config)) {
+    return config.preferredProvider;
   }
-  return config.preferredProvider;
+  return 'custom_sdk';
 }
