@@ -15,6 +15,7 @@ import {
   LeaderboardEntry,
   RankTier,
 } from '../types/run';
+import { isRewardedAdsEnabled } from '../utils/adConfig';
 import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
 import {
   buildFallbackLeaderboard,
@@ -101,6 +102,8 @@ export function RanksScreen({
   const [isLoadingBoard, setIsLoadingBoard] = useState(false);
   const [boardSource, setBoardSource] = useState<'cloud' | 'local'>('local');
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const showRewardedAdsInfo =
+    isRewardedAdsEnabled() || gamification.todayAdsWatched > 0;
 
   const weekLabel = getWeekRangeLabel(gamification.currentWeekKey);
   const guidance = getWeeklyRankGuidance(
@@ -286,7 +289,8 @@ export function RanksScreen({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Today: {gamification.todayRunPoints}/{DAILY_RUN_POINTS_CAP} run · {gamification.todayAdsWatched}/3 ads
+              Today: {gamification.todayRunPoints}/{DAILY_RUN_POINTS_CAP} run
+              {showRewardedAdsInfo ? ` · ${gamification.todayAdsWatched}/3 ads` : ' pts'}
             </p>
             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <div
@@ -351,9 +355,11 @@ export function RanksScreen({
                 <p>
                   <strong>Daily Streak:</strong> +5 pts once per day for a 2.0+ km verified run.
                 </p>
-                <p>
-                  <strong>Rewarded Ads:</strong> Up to 3 optional ads/day on Profile (+3 pts each, max +9 pts/day).
-                </p>
+                {showRewardedAdsInfo && (
+                  <p>
+                    <strong>Rewarded Ads:</strong> Up to 3 optional ads/day on Profile (+3 pts each, max +9 pts/day).
+                  </p>
+                )}
                 <p>
                   <strong>Weekly 9-Tier Cycle:</strong> Evaluates every Sunday (Mon–Sun). Hit the promotion threshold to advance 1 tier, or stay above the floor to hold rank.
                 </p>

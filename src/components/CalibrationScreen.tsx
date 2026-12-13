@@ -4,7 +4,6 @@ import {
   Play,
   RefreshCw,
   Share2,
-  Smartphone,
   Timer,
   Volume2,
   VolumeX,
@@ -118,12 +117,6 @@ export function CalibrationScreen({
                   </p>
                 )
               )}
-              <p className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-                <span>
-                  Screen-off GPS tip: on Android/mobile, set battery usage to Unrestricted / No restriction for uninterrupted background tracking.
-                </span>
-              </p>
             </div>
 
             <div className="space-y-2">

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Award, CheckCircle2, Play, ShieldAlert, X } from 'lucide-react';
+import { isRewardedAdsEnabled } from '../utils/adConfig';
 import {
   RewardedAdCompletionResult,
   RewardedAdSession,
@@ -38,9 +39,18 @@ export function RewardedAdModal({
   );
   const [claimError, setClaimError] = useState<string | null>(null);
 
+  const canRender = Boolean(
+    session &&
+      session.sessionId &&
+      session.rewardPoints > 0 &&
+      isRewardedAdsEnabled()
+  );
+
   const isCompleted = remainingMs <= 0;
 
   useEffect(() => {
+    if (!canRender) return;
+
     const prevBodyOverflow = document.body.style.overflow;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -92,7 +102,7 @@ export function RewardedAdModal({
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
     };
-  }, [session.requiredWatchMs, session.startedAtPerfMs]);
+  }, [canRender, session.requiredWatchMs, session.startedAtPerfMs]);
 
   const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
   const totalSec = Math.max(1, Math.round(session.requiredWatchMs / 1000));
@@ -114,6 +124,10 @@ export function RewardedAdModal({
     }
     onComplete(result);
   };
+
+  if (!canRender) {
+    return null;
+  }
 
   const isPreviewMode = session.mode === 'preview';
 
@@ -161,8 +175,10 @@ export function RewardedAdModal({
 
             <div className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
               {isPreviewMode
-                ? 'Test / Preview Ad Placeholder (Non-Monetized)'
-                : `Ad Unit ${session.adUnitId}`}
+                ? 'Preview Rewarded Flow (Non-Monetized)'
+                : session.adUnitId
+                ? `Sponsored Rewarded Slot · ${session.adUnitId}`
+                : 'Sponsored Rewarded Slot'}
             </div>
 
             <div className="mt-2 font-mono text-4xl font-bold tabular-nums text-slate-900 dark:text-white">

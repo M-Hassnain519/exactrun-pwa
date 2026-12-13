@@ -1,4 +1,9 @@
-import { AD_CONFIG, AdNetworkMode, resolveActiveAdMode } from './adConfig';
+import {
+  AD_CONFIG,
+  AdNetworkMode,
+  isRewardedAdsEnabled,
+  resolveActiveAdMode,
+} from './adConfig';
 
 export interface RewardedAdSession {
   sessionId: string;
@@ -45,7 +50,7 @@ function generateSecureToken(): string {
  * Starts a user-initiated rewarded ad session only when daily ad allowance remains.
  */
 export function createRewardedAdSession(todayAdsWatched: number): RewardedAdSession | null {
-  if (todayAdsWatched >= AD_CONFIG.dailyMaxAds) {
+  if (!isRewardedAdsEnabled(AD_CONFIG) || todayAdsWatched >= AD_CONFIG.dailyMaxAds) {
     return null;
   }
 
@@ -70,6 +75,9 @@ export function createRewardedAdSession(todayAdsWatched: number): RewardedAdSess
 export async function tryNativeTwaRewardedAd(
   session: RewardedAdSession
 ): Promise<'handled_rewarded' | 'rejected' | 'use_web_modal'> {
+  if (!isRewardedAdsEnabled(AD_CONFIG)) {
+    return 'rejected';
+  }
   if (session.mode === 'preview') {
     return 'use_web_modal';
   }
@@ -101,7 +109,7 @@ export function verifyAndCompleteRewardedAd(
   session: RewardedAdSession | null,
   todayAdsWatched: number
 ): RewardedAdCompletionResult {
-  if (!session) {
+  if (!session || !isRewardedAdsEnabled(AD_CONFIG)) {
     return {
       completed: false,
       sessionId: '',

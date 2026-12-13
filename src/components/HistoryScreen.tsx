@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
-import { ChevronRight, Trash2 } from 'lucide-react';
+import { ChevronRight, Trash2, X } from 'lucide-react';
 import { RunnerProfile, RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 import { calculateRunCalories } from '../utils/profile';
@@ -35,6 +37,29 @@ export function HistoryScreen({
   onDeleteRun,
   onGoToTrack,
 }: HistoryScreenProps) {
+  const [pendingDeleteRun, setPendingDeleteRun] = useState<RunRecord | null>(null);
+
+  useEffect(() => {
+    if (!pendingDeleteRun) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingDeleteRun(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [pendingDeleteRun]);
+
   return (
     <div className="space-y-6">
       <div>
@@ -156,7 +181,7 @@ export function HistoryScreen({
 
                 <button
                   type="button"
-                  onClick={() => onDeleteRun(run.id)}
+                  onClick={() => setPendingDeleteRun(run)}
                   className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-500 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                   aria-label={`Delete ${run.title}`}
                 >
@@ -167,6 +192,111 @@ export function HistoryScreen({
           })}
         </div>
       )}
+
+      {pendingDeleteRun &&
+        (() => {
+          const pendingDateStr = new Date(pendingDeleteRun.dateIso).toLocaleDateString(
+            undefined,
+            {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            }
+          );
+
+          const modal = (
+            <div
+              className="fixed inset-0 z-[10000] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-900/60 p-4 backdrop-blur-xs"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-run-modal-title"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setPendingDeleteRun(null);
+                }
+              }}
+            >
+              <div className="relative z-[1] flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+                      <Trash2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2
+                        id="delete-run-modal-title"
+                        className="font-display text-lg font-bold leading-snug text-slate-900 dark:text-white"
+                      >
+                        Delete Run?
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        This action cannot be undone.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteRun(null)}
+                    className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    aria-label="Cancel deletion"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 px-5 py-4">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Are you sure you want to permanently remove this saved run from your history?
+                  </p>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {pendingDeleteRun.title}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                      <span>{pendingDateStr}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {pendingDeleteRun.distanceKm.toFixed(3)} km
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {formatDuration(pendingDeleteRun.durationSec)} ·{' '}
+                        {formatPace(pendingDeleteRun.avgPaceSecPerKm)} /km
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2.5 border-t border-slate-100 px-5 py-3.5 sm:flex-row sm:justify-end dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteRun(null)}
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idToDelete = pendingDeleteRun.id;
+                      setPendingDeleteRun(null);
+                      onDeleteRun(idToDelete);
+                    }}
+                    className="min-h-[44px] w-full rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500 sm:w-auto"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+
+          return typeof document !== 'undefined'
+            ? createPortal(modal, document.body)
+            : modal;
+        })()}
     </div>
   );
 }
