@@ -27,6 +27,7 @@ import {
   RANK_TIERS,
   RankTierDefinition,
 } from '../utils/gamification';
+import NativeAdBanner from './NativeAdBanner';
 
 interface RanksScreenProps {
   gamification: GamificationState;
@@ -580,6 +581,9 @@ export function RanksScreen({
           </div>
         )}
       </section>
+
+      {/* Native Ad Banner */}
+      <NativeAdBanner />
     </div>
   );
 }
