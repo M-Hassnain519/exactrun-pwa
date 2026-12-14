@@ -7,7 +7,7 @@ import {
   RewardedAdSession,
   verifyAndCompleteRewardedAd,
 } from '../utils/adService';
-import NativeAdBanner from './NativeAdBanner';
+import AdsterraBanner300x250 from './AdsterraBanner300x250';
 
 interface RewardedAdModalProps {
   session: RewardedAdSession;
@@ -160,8 +160,8 @@ export function RewardedAdModal({
         </div>
 
         <div className="space-y-4 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0F172A]">
-          {/* Reserved Native Ad Slot (zero layout shift) */}
-          <NativeAdBanner enabled reserveSlot />
+          {/* Fixed 300x250 Ad Slot (zero layout shift) */}
+          <AdsterraBanner300x250 enabled reserveSlot />
 
           {/* Viewing Timer & Progress */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">

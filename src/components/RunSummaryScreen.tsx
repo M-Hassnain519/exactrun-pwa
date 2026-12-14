@@ -5,7 +5,6 @@ import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 import { calculateRunCalories } from '../utils/profile';
 import { formatHalfKmMarkLabel, getRunHalfKmSplits } from '../utils/splits';
 import { AppTheme } from '../utils/theme';
-import NativeAdBanner from './NativeAdBanner';
 import { RouteMap } from './RouteMap';
 import { ShareCardModal } from './ShareCardModal';
 
@@ -407,9 +406,6 @@ export function RunSummaryScreen({
           </div>
         )}
       </div>
-
-      {/* Native Ad Banner below post-run summary/results card */}
-      <NativeAdBanner key={`summary-${run.id}`} />
     </div>
   );
 }
