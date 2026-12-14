@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Award,
@@ -18,12 +18,12 @@ import {
 import { isRewardedAdsEnabled } from '../utils/adConfig';
 import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
 import {
-  buildFallbackLeaderboard,
   DAILY_RUN_POINTS_CAP,
   getWeekRangeLabel,
   getWeeklyRankGuidance,
   LEADERBOARD_UNLOCK_POINTS,
   LEADERBOARD_UNLOCK_STREAK_DAYS,
+  mergeLeaderboardWithBots,
   RANK_TIERS,
   RankTierDefinition,
 } from '../utils/gamification';
@@ -170,10 +170,15 @@ export function RanksScreen({
       ? `${user.displayName.split(/\s+/)[0]} (You)`
       : 'You';
 
-  const displayedEntries: LeaderboardEntry[] =
-    boardSource === 'cloud' && cloudEntries && cloudEntries.length > 0
-      ? cloudEntries
-      : buildFallbackLeaderboard(gamification, selfDisplayName);
+  const displayedEntries: LeaderboardEntry[] = useMemo(
+    () =>
+      mergeLeaderboardWithBots(
+        gamification,
+        selfDisplayName,
+        boardSource === 'cloud' ? cloudEntries : null
+      ),
+    [gamification, selfDisplayName, boardSource, cloudEntries]
+  );
 
   const currentTierIndex = RANK_TIERS.findIndex(
     (t) => t.tier === gamification.rankTier

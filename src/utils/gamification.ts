@@ -752,68 +752,274 @@ export function getWeeklyRankGuidance(
   };
 }
 
+const WEEKLY_BOTS_STORAGE_KEY = 'exactrun_weekly_bots_v1';
+
+interface BotRunnerTemplate {
+  uid: string;
+  displayName: string;
+  rankTier: RankTier;
+  baseStreak: number;
+  monStartPts: number;
+  sunEndPts: number;
+  tierBaseTotalPts: number;
+}
+
+const WEEKLY_BOT_ROSTER: BotRunnerTemplate[] = [
+  {
+    uid: 'bot_bilal_k',
+    displayName: 'Bilal K.',
+    rankTier: 'Platinum 3',
+    baseStreak: 13,
+    monStartPts: 258,
+    sunEndPts: 396,
+    tierBaseTotalPts: 1420,
+  },
+  {
+    uid: 'bot_areeba_s',
+    displayName: 'Areeba S.',
+    rankTier: 'Platinum 2',
+    baseStreak: 11,
+    monStartPts: 228,
+    sunEndPts: 352,
+    tierBaseTotalPts: 1140,
+  },
+  {
+    uid: 'bot_hamza_r',
+    displayName: 'Hamza R.',
+    rankTier: 'Platinum 1',
+    baseStreak: 9,
+    monStartPts: 196,
+    sunEndPts: 308,
+    tierBaseTotalPts: 890,
+  },
+  {
+    uid: 'bot_zain_a',
+    displayName: 'Zain A.',
+    rankTier: 'Gold 3',
+    baseStreak: 8,
+    monStartPts: 168,
+    sunEndPts: 264,
+    tierBaseTotalPts: 690,
+  },
+  {
+    uid: 'bot_sana_n',
+    displayName: 'Sana N.',
+    rankTier: 'Gold 2',
+    baseStreak: 6,
+    monStartPts: 138,
+    sunEndPts: 222,
+    tierBaseTotalPts: 510,
+  },
+  {
+    uid: 'bot_daniyal_m',
+    displayName: 'Daniyal M.',
+    rankTier: 'Gold 1',
+    baseStreak: 5,
+    monStartPts: 112,
+    sunEndPts: 178,
+    tierBaseTotalPts: 370,
+  },
+  {
+    uid: 'bot_usman_t',
+    displayName: 'Usman T.',
+    rankTier: 'Bronze 3',
+    baseStreak: 4,
+    monStartPts: 86,
+    sunEndPts: 138,
+    tierBaseTotalPts: 250,
+  },
+  {
+    uid: 'bot_faizan_q',
+    displayName: 'Faizan Q.',
+    rankTier: 'Bronze 2',
+    baseStreak: 3,
+    monStartPts: 62,
+    sunEndPts: 98,
+    tierBaseTotalPts: 160,
+  },
+  {
+    uid: 'bot_talha_h',
+    displayName: 'Talha H.',
+    rankTier: 'Bronze 2',
+    baseStreak: 2,
+    monStartPts: 42,
+    sunEndPts: 72,
+    tierBaseTotalPts: 115,
+  },
+  {
+    uid: 'bot_huzaifa_w',
+    displayName: 'Huzaifa W.',
+    rankTier: 'Bronze 1',
+    baseStreak: 2,
+    monStartPts: 26,
+    sunEndPts: 48,
+    tierBaseTotalPts: 65,
+  },
+  {
+    uid: 'bot_maham_z',
+    displayName: 'Maham Z.',
+    rankTier: 'Bronze 1',
+    baseStreak: 1,
+    monStartPts: 14,
+    sunEndPts: 28,
+    tierBaseTotalPts: 35,
+  },
+];
+
+interface PersistedBotWeekSnapshot {
+  weekKey: string;
+  bots: Record<string, { weeklyPoints: number; currentStreak: number }>;
+}
+
+function loadBotWeekSnapshot(weekKey: string): Record<string, { weeklyPoints: number; currentStreak: number }> {
+  try {
+    const raw = localStorage.getItem(WEEKLY_BOTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as PersistedBotWeekSnapshot;
+    if (parsed?.weekKey !== weekKey || !parsed.bots || typeof parsed.bots !== 'object') {
+      return {};
+    }
+    return parsed.bots;
+  } catch {
+    return {};
+  }
+}
+
+function saveBotWeekSnapshot(
+  weekKey: string,
+  bots: Record<string, { weeklyPoints: number; currentStreak: number }>
+): void {
+  try {
+    const payload: PersistedBotWeekSnapshot = { weekKey, bots };
+    localStorage.setItem(WEEKLY_BOTS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getWeekProgressRatio(weekKey: string, now: Date = new Date()): number {
+  const [y, m, d] = weekKey.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d) return 0;
+  const weekStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+  const weekDurationMs = 7 * 24 * 60 * 60 * 1000;
+  const elapsedMs = Math.max(0, Math.min(weekDurationMs, now.getTime() - weekStartMs));
+  // Quantize into 6-hour buckets so scores stay identical across refreshes and progress smoothly over the week
+  const bucket = Math.min(27, Math.floor(elapsedMs / (6 * 60 * 60 * 1000)));
+  return bucket / 27;
+}
+
 /**
- * Generates deterministic local benchmark rows alongside the user's verified entry
- * when running offline or without cloud sign-in.
+ * Generates 11 deterministic, persisted weekly AI/bot runners for the active week
+ * with subtle time-of-week progression and natural competitive spread around the user.
  */
-export function buildFallbackLeaderboard(
+export function buildWeeklyBotRunners(
   state: GamificationState,
-  selfDisplayName = 'You'
+  now: Date = new Date()
 ): LeaderboardEntry[] {
   const weekKey = state.currentWeekKey;
-  const benchmarks: LeaderboardEntry[] = [
-    {
-      uid: 'local_bench_1',
-      displayName: 'Maya R.',
-      weekKey,
-      weeklyPoints: 325,
-      totalPoints: 1080,
-      currentStreak: 6,
-      rankTier: 'Platinum 2',
-      isBenchmark: true,
-    },
-    {
-      uid: 'local_bench_2',
-      displayName: 'Kenji T.',
-      weekKey,
-      weeklyPoints: 245,
-      totalPoints: 740,
-      currentStreak: 5,
-      rankTier: 'Gold 3',
-      isBenchmark: true,
-    },
-    {
-      uid: 'local_bench_3',
-      displayName: 'Elena S.',
-      weekKey,
-      weeklyPoints: 175,
-      totalPoints: 490,
-      currentStreak: 4,
-      rankTier: 'Gold 1',
-      isBenchmark: true,
-    },
-    {
-      uid: 'local_bench_4',
-      displayName: 'Devon K.',
-      weekKey,
-      weeklyPoints: 120,
-      totalPoints: 280,
-      currentStreak: 2,
-      rankTier: 'Bronze 3',
-      isBenchmark: true,
-    },
-    {
-      uid: 'local_bench_5',
-      displayName: 'Samir P.',
-      weekKey,
-      weeklyPoints: 85,
-      totalPoints: 165,
-      currentStreak: 1,
-      rankTier: 'Bronze 2',
-      isBenchmark: true,
-    },
-  ];
+  const progress = getWeekProgressRatio(weekKey, now);
+  const persisted = loadBotWeekSnapshot(weekKey);
+  const nextSnapshot: Record<string, { weeklyPoints: number; currentStreak: number }> = {};
 
+  const computed = WEEKLY_BOT_ROSTER.map((bot, idx) => {
+    const hashNum = parseInt(fnv1aDigest(`${weekKey}|${bot.uid}`), 16);
+    const weeklyPtsJitter = (hashNum % 9) - 4; // -4..+4 deterministic variance per week
+    const streakVariance = ((hashNum >>> 4) % 3) - 1; // -1..+1
+
+    const scheduledPts = Math.round(
+      bot.monStartPts + (bot.sunEndPts - bot.monStartPts) * progress + weeklyPtsJitter
+    );
+    const dayStepStreakBonus =
+      progress >= 0.65 && idx <= 6 ? 1 : progress >= 0.35 && idx <= 4 ? 1 : 0;
+    const scheduledStreak = Math.min(
+      14,
+      Math.max(1, bot.baseStreak + streakVariance + dayStepStreakBonus)
+    );
+
+    const prev = persisted[bot.uid];
+    const monotonicPts = Math.max(
+      10,
+      scheduledPts,
+      typeof prev?.weeklyPoints === 'number' && Number.isFinite(prev.weeklyPoints)
+        ? prev.weeklyPoints
+        : 0
+    );
+    const monotonicStreak = Math.min(
+      14,
+      Math.max(
+        1,
+        scheduledStreak,
+        typeof prev?.currentStreak === 'number' && Number.isFinite(prev.currentStreak)
+          ? prev.currentStreak
+          : 1
+      )
+    );
+
+    return {
+      bot,
+      weeklyPoints: monotonicPts,
+      currentStreak: monotonicStreak,
+    };
+  });
+
+  // Ensure the user always has reachable targets just ahead even if they push past default bot paces
+  const userPts = Math.max(0, state.weeklyPoints);
+  const hasCloseTargetAhead = computed.some(
+    (item) => item.weeklyPoints >= userPts + 6 && item.weeklyPoints <= userPts + 38
+  );
+  if (!hasCloseTargetAhead && userPts < 425) {
+    // Pick the nearest Platinum/Gold challenger just below or above to pace realistically ahead
+    const targetCandidate =
+      computed.find((item) => item.weeklyPoints >= userPts) ?? computed[0];
+    if (targetCandidate) {
+      targetCandidate.weeklyPoints = Math.min(
+        445,
+        Math.max(targetCandidate.weeklyPoints, userPts + 16)
+      );
+    }
+    if (computed[0].weeklyPoints <= userPts + 12 && userPts < 430) {
+      computed[0].weeklyPoints = Math.min(448, Math.max(computed[0].weeklyPoints, userPts + 28));
+    }
+  }
+
+  const entries: LeaderboardEntry[] = computed.map(({ bot, weeklyPoints, currentStreak }) => {
+    nextSnapshot[bot.uid] = { weeklyPoints, currentStreak };
+    return {
+      uid: bot.uid,
+      displayName: bot.displayName,
+      weekKey,
+      weeklyPoints,
+      totalPoints: bot.tierBaseTotalPts + weeklyPoints,
+      currentStreak,
+      rankTier: bot.rankTier,
+      isBenchmark: true,
+    };
+  });
+
+  saveBotWeekSnapshot(weekKey, nextSnapshot);
+  return entries;
+}
+
+export function sortLeaderboardEntries(entries: LeaderboardEntry[]): LeaderboardEntry[] {
+  return [...entries].sort((a, b) => {
+    if (b.weeklyPoints !== a.weeklyPoints) return b.weeklyPoints - a.weeklyPoints;
+    if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+    if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
+    if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
+    return a.displayName.localeCompare(b.displayName);
+  });
+}
+
+/**
+ * Combines real user / cloud leaderboard entries with deterministic weekly AI runners
+ * so standings always feel active and place the real user at their exact true rank.
+ */
+export function mergeLeaderboardWithBots(
+  state: GamificationState,
+  selfDisplayName = 'You',
+  cloudEntries: LeaderboardEntry[] | null = null
+): LeaderboardEntry[] {
+  const weekKey = state.currentWeekKey;
   const selfEntry: LeaderboardEntry = {
     uid: 'local_self',
     displayName: selfDisplayName,
@@ -825,8 +1031,55 @@ export function buildFallbackLeaderboard(
     isSelf: true,
   };
 
-  return [...benchmarks, selfEntry].sort((a, b) => {
-    if (b.weeklyPoints !== a.weeklyPoints) return b.weeklyPoints - a.weeklyPoints;
-    return b.totalPoints - a.totalPoints;
-  });
+  const botEntries = buildWeeklyBotRunners(state);
+  const realEntries: LeaderboardEntry[] = [];
+  const usedNames = new Set<string>();
+
+  if (cloudEntries && cloudEntries.length > 0) {
+    let foundSelf = false;
+    for (const entry of cloudEntries) {
+      if (entry.isSelf) {
+        foundSelf = true;
+        const syncedSelf: LeaderboardEntry = {
+          ...entry,
+          displayName: selfDisplayName,
+          weekKey,
+          weeklyPoints: state.weeklyPoints,
+          totalPoints: state.totalPoints,
+          currentStreak: state.currentStreak,
+          rankTier: state.rankTier,
+          isSelf: true,
+        };
+        realEntries.push(syncedSelf);
+        usedNames.add(syncedSelf.displayName.toLowerCase());
+      } else {
+        realEntries.push(entry);
+        usedNames.add(entry.displayName.toLowerCase());
+      }
+    }
+    if (!foundSelf) {
+      realEntries.push(selfEntry);
+      usedNames.add(selfEntry.displayName.toLowerCase());
+    }
+  } else {
+    realEntries.push(selfEntry);
+    usedNames.add(selfEntry.displayName.toLowerCase());
+  }
+
+  const filteredBots = botEntries.filter(
+    (bot) => !usedNames.has(bot.displayName.toLowerCase())
+  );
+
+  return sortLeaderboardEntries([...realEntries, ...filteredBots]);
+}
+
+/**
+ * Generates deterministic local benchmark rows alongside the user's verified entry
+ * when running offline or without cloud sign-in.
+ */
+export function buildFallbackLeaderboard(
+  state: GamificationState,
+  selfDisplayName = 'You'
+): LeaderboardEntry[] {
+  return mergeLeaderboardWithBots(state, selfDisplayName, null);
 }
