@@ -3,12 +3,15 @@ import { User } from 'firebase/auth';
 import {
   Check,
   FileText,
+  Flame,
   Moon,
   PlayCircle,
+  ShieldCheck,
   Sun,
 } from 'lucide-react';
 import { GamificationState, RunnerGender, RunnerProfile } from '../types/run';
 import { RewardedAdCompletionResult } from '../utils/adService';
+import { PersonalBestSummary } from '../utils/personalBests';
 import {
   calculateBMI,
   calculateRunCalories,
@@ -18,6 +21,7 @@ import {
 import { AppTheme } from '../utils/theme';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip } from './CloudSyncStrip';
+import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
 
@@ -25,6 +29,11 @@ interface ProfileScreenProps {
   profile: RunnerProfile;
   onSaveProfile: (profile: RunnerProfile) => void;
   gamification: GamificationState;
+  personalBests: PersonalBestSummary;
+  streakFreezeEnabled: boolean;
+  streakFreezeUsedThisWeek: boolean;
+  streakFreezeRestDayKey: string | null;
+  onToggleStreakFreeze: () => void;
   onRewardedAdClaimed: (result: RewardedAdCompletionResult) => void;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
@@ -49,6 +58,11 @@ export function ProfileScreen({
   profile,
   onSaveProfile,
   gamification,
+  personalBests,
+  streakFreezeEnabled,
+  streakFreezeUsedThisWeek,
+  streakFreezeRestDayKey,
+  onToggleStreakFreeze,
   onRewardedAdClaimed,
   theme,
   onChangeTheme,
@@ -426,6 +440,57 @@ export function ProfileScreen({
           </div>
         </div>
       </div>
+
+      {/* Personal Bests */}
+      <PersonalBestsSection summary={personalBests} />
+
+      {/* Streak Protection Card */}
+      <section
+        aria-label="Streak protection"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 dark:border-slate-800/90 dark:bg-[#11192B]"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+            <Flame className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-white">
+                Streak Protection · 1 Rest Day / Week
+              </h2>
+              <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400">
+                {gamification.currentStreak}d active
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {streakFreezeEnabled
+                ? streakFreezeUsedThisWeek
+                  ? `Used this week${streakFreezeRestDayKey ? ` (${streakFreezeRestDayKey})` : ''} — next reset Monday.`
+                  : 'Armed: preserves your 2.0+ km daily streak across 1 missed rest day per week without adding bonus points.'
+                : 'Enable to automatically protect your streak across 1 rest day per Monday–Sunday week.'}
+            </p>
+            {gamification.currentStreak > 0 && !gamification.todayQualifiedStreak && (
+              <p className="pt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                Today&apos;s streak is still open — run 2.0+ km today to extend it.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleStreakFreeze}
+          aria-pressed={streakFreezeEnabled}
+          className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+            streakFreezeEnabled
+              ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300'
+              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4" />
+          <span>{streakFreezeEnabled ? 'Freeze On' : 'Enable Freeze'}</span>
+        </button>
+      </section>
 
       {/* Optional Non-Intrusive Rewarded Ads (Renders only when enabled) */}
       <RewardedAdCard

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Award,
+  Check,
+  Copy,
   Crown,
   Flame,
   Lock,
@@ -9,6 +11,9 @@ import {
   RefreshCw,
   ShieldCheck,
   Trophy,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   GamificationState,
@@ -18,19 +23,30 @@ import {
 import { isRewardedAdsEnabled } from '../utils/adConfig';
 import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
 import {
+  addFriendToGroup,
+  buildFriendsGroupLeaderboard,
+  buildOverallLeaderboard,
+  createOrJoinFriendsGroup,
   DAILY_RUN_POINTS_CAP,
+  FriendsGroupState,
   getWeekRangeLabel,
   getWeeklyRankGuidance,
   LEADERBOARD_UNLOCK_POINTS,
   LEADERBOARD_UNLOCK_STREAK_DAYS,
+  loadFriendsGroup,
   mergeLeaderboardWithBots,
   RANK_TIERS,
   RankTierDefinition,
+  removeFriendFromGroup,
 } from '../utils/gamification';
+
+export type LeaderboardFilter = 'week' | 'friends' | 'overall';
 
 interface RanksScreenProps {
   gamification: GamificationState;
   user: User | null;
+  weeklyDistanceKm?: number;
+  totalDistanceKm?: number;
   onGoToTrack: () => void;
 }
 
@@ -96,12 +112,22 @@ const DIVISION_GROUPS: Array<{
 export function RanksScreen({
   gamification,
   user,
+  weeklyDistanceKm,
+  totalDistanceKm,
   onGoToTrack,
 }: RanksScreenProps) {
   const [cloudEntries, setCloudEntries] = useState<LeaderboardEntry[] | null>(null);
   const [isLoadingBoard, setIsLoadingBoard] = useState(false);
   const [boardSource, setBoardSource] = useState<'cloud' | 'local'>('local');
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<LeaderboardFilter>('week');
+  const [friendsGroup, setFriendsGroup] = useState<FriendsGroupState>(() =>
+    loadFriendsGroup()
+  );
+  const [groupCodeDraft, setGroupCodeDraft] = useState('');
+  const [friendNameDraft, setFriendNameDraft] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+
   const showRewardedAdsInfo =
     isRewardedAdsEnabled() || gamification.todayAdsWatched > 0;
 
@@ -170,15 +196,81 @@ export function RanksScreen({
       ? `${user.displayName.split(/\s+/)[0]} (You)`
       : 'You';
 
-  const displayedEntries: LeaderboardEntry[] = useMemo(
-    () =>
-      mergeLeaderboardWithBots(
+  const selfDistances = useMemo(
+    () => ({
+      weeklyDistanceKm,
+      totalDistanceKm,
+    }),
+    [weeklyDistanceKm, totalDistanceKm]
+  );
+
+  const displayedEntries: LeaderboardEntry[] = useMemo(() => {
+    const activeCloud = boardSource === 'cloud' ? cloudEntries : null;
+    if (activeFilter === 'overall') {
+      return buildOverallLeaderboard(
         gamification,
         selfDisplayName,
-        boardSource === 'cloud' ? cloudEntries : null
-      ),
-    [gamification, selfDisplayName, boardSource, cloudEntries]
-  );
+        activeCloud,
+        selfDistances
+      );
+    }
+    if (activeFilter === 'friends') {
+      return buildFriendsGroupLeaderboard(
+        gamification,
+        friendsGroup,
+        selfDisplayName,
+        activeCloud,
+        selfDistances
+      );
+    }
+    return mergeLeaderboardWithBots(
+      gamification,
+      selfDisplayName,
+      activeCloud,
+      selfDistances
+    );
+  }, [
+    activeFilter,
+    gamification,
+    friendsGroup,
+    selfDisplayName,
+    boardSource,
+    cloudEntries,
+    selfDistances,
+  ]);
+
+  const selfIndex = displayedEntries.findIndex((e) => e.isSelf);
+  const selfEntry = selfIndex >= 0 ? displayedEntries[selfIndex] : null;
+
+  const handleJoinGroupCode = () => {
+    if (!groupCodeDraft.trim()) return;
+    const updated = createOrJoinFriendsGroup(groupCodeDraft);
+    setFriendsGroup(updated);
+    setGroupCodeDraft('');
+  };
+
+  const handleCopyInviteCode = async () => {
+    try {
+      await navigator.clipboard?.writeText(
+        `Join my ExactRun group with invite code: ${friendsGroup.groupCode}`
+      );
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleAddFriend = () => {
+    if (!friendNameDraft.trim()) return;
+    const updated = addFriendToGroup(friendNameDraft);
+    setFriendsGroup(updated);
+    setFriendNameDraft('');
+  };
+
+  const handleRemoveFriend = (uid: string) => {
+    setFriendsGroup(removeFriendFromGroup(uid));
+  };
 
   const currentTierIndex = RANK_TIERS.findIndex(
     (t) => t.tier === gamification.rankTier
@@ -358,7 +450,7 @@ export function RanksScreen({
                   <strong>Verified Distance:</strong> 10 pts/km (max 50 pts / 5.0 km per day). Manual edits do not add points.
                 </p>
                 <p>
-                  <strong>Daily Streak:</strong> +5 pts once per day for a 2.0+ km verified run.
+                  <strong>Daily Streak:</strong> +5 pts once per day for a 2.0+ km verified run. Optional 1 weekly Rest Day Freeze is available on Profile.
                 </p>
                 {showRewardedAdsInfo && (
                   <p>
@@ -445,9 +537,9 @@ export function RanksScreen({
         </div>
       </section>
 
-      {/* Leaderboard Unlock Progress OR Unlocked Weekly Standings */}
+      {/* Leaderboard Unlock Progress OR Unlocked Standings */}
       <section
-        aria-label="Weekly leaderboard"
+        aria-label="Leaderboard"
         className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800/90 dark:bg-[#11192B]"
       >
         {!gamification.leaderboardUnlocked ? (
@@ -461,7 +553,7 @@ export function RanksScreen({
                   Leaderboard Locked
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Unlock weekly standings with either milestone:
+                  Unlock weekly, group &amp; overall standings with either milestone:
                 </p>
               </div>
             </div>
@@ -509,30 +601,181 @@ export function RanksScreen({
                 <Trophy className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                 <div>
                   <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Weekly Leaderboard
+                    {activeFilter === 'overall'
+                      ? 'Overall Standings'
+                      : activeFilter === 'friends'
+                      ? `${friendsGroup.groupName} · Group`
+                      : 'Weekly Leaderboard'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {boardSource === 'cloud'
+                    {activeFilter === 'overall'
+                      ? 'All-time verified points & cumulative distance'
+                      : activeFilter === 'friends'
+                      ? `Invite Code: ${friendsGroup.groupCode} · ${weekLabel}`
+                      : boardSource === 'cloud'
                       ? `Live standings · ${weekLabel}`
                       : `Local standings · ${weekLabel}${user ? '' : ' · Sign in on Profile for live rankings'}`}
                   </p>
                 </div>
               </div>
 
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => void loadLeaderboard()}
-                  disabled={isLoadingBoard}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Filter Pills: This Week (default) | Friends / Group | Overall */}
+                <div
+                  className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
+                  role="tablist"
+                  aria-label="Leaderboard filter"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${isLoadingBoard ? 'animate-spin' : ''}`}
-                  />
-                  <span>Refresh</span>
-                </button>
-              )}
+                  {(
+                    [
+                      { id: 'week', label: 'This Week' },
+                      { id: 'friends', label: 'Friends / Group' },
+                      { id: 'overall', label: 'Overall' },
+                    ] as Array<{ id: LeaderboardFilter; label: string }>
+                  ).map((tab) => {
+                    const selected = activeFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveFilter(tab.id)}
+                        className={`min-h-[32px] rounded-full px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          selected
+                            ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => void loadLeaderboard()}
+                    disabled={isLoadingBoard}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isLoadingBoard ? 'animate-spin' : ''}`}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Highlighted User Standing Strip */}
+            {selfEntry && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-3.5 py-2.5 text-xs dark:border-emerald-500/30 dark:bg-emerald-950/35">
+                <div className="flex items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+                  <span className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    #{selfIndex + 1}
+                  </span>
+                  <span>Your Position ({selfEntry.displayName})</span>
+                </div>
+                <div className="flex items-center gap-3 font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                  <span>
+                    {(activeFilter === 'overall'
+                      ? selfEntry.totalDistanceKm ?? 0
+                      : selfEntry.weeklyDistanceKm ?? 0
+                    ).toFixed(1)}{' '}
+                    km
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    {activeFilter === 'overall'
+                      ? `${selfEntry.totalPoints} pts`
+                      : `${selfEntry.weeklyPoints} pts`}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Lightweight Friends / Group Invite Code & Member Controls */}
+            {activeFilter === 'friends' && (
+              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <Users className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">
+                      Group Code:
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                      {friendsGroup.groupCode}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyInviteCode()}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Copied Invite</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy Invite</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={groupCodeDraft}
+                      onChange={(e) => setGroupCodeDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleJoinGroupCode();
+                      }}
+                      placeholder="Enter group code (e.g. ER-5K)"
+                      maxLength={14}
+                      aria-label="Join or create group invite code"
+                      className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleJoinGroupCode}
+                      className="min-h-[36px] shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-500 dark:text-slate-950"
+                    >
+                      Join / Set
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={friendNameDraft}
+                      onChange={(e) => setFriendNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleAddFriend();
+                      }}
+                      placeholder="Add friend name"
+                      maxLength={24}
+                      aria-label="Add friend to group"
+                      className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddFriend}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="overflow-x-auto" data-no-swipe="true">
               <table className="w-full text-left text-xs sm:text-sm">
@@ -542,43 +785,73 @@ export function RanksScreen({
                     <th className="py-2 pr-3">Runner</th>
                     <th className="py-2 pr-3">Tier</th>
                     <th className="py-2 pr-3 text-right">Streak</th>
-                    <th className="py-2 text-right">Weekly Pts</th>
+                    <th className="py-2 pr-3 text-right">
+                      {activeFilter === 'overall' ? 'Total km' : 'Week km'}
+                    </th>
+                    <th className="py-2 text-right">
+                      {activeFilter === 'overall' ? 'Total Pts' : 'Weekly Pts'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {displayedEntries.map((entry, idx) => (
-                    <tr
-                      key={entry.uid}
-                      className={
-                        entry.isSelf
-                          ? 'bg-emerald-50/70 font-semibold text-slate-900 dark:bg-emerald-950/35 dark:text-white'
-                          : 'text-slate-700 dark:text-slate-300'
-                      }
-                    >
-                      <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {idx + 1}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <span className="truncate">{entry.displayName}</span>
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${getRankTextColor(
-                            entry.rankTier
-                          )}`}
-                        >
-                          <RankIcon tier={entry.rankTier} className="h-3.5 w-3.5" />
-                          <span>{entry.rankTier}</span>
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        {entry.currentStreak}d
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                        {entry.weeklyPoints}
-                      </td>
-                    </tr>
-                  ))}
+                  {displayedEntries.map((entry, idx) => {
+                    const isCustomFriend = entry.uid.startsWith('friend_');
+                    const distKm =
+                      activeFilter === 'overall'
+                        ? entry.totalDistanceKm ?? Number((entry.totalPoints / 11).toFixed(1))
+                        : entry.weeklyDistanceKm ?? Number((entry.weeklyPoints / 11).toFixed(1));
+                    const ptsVal =
+                      activeFilter === 'overall' ? entry.totalPoints : entry.weeklyPoints;
+
+                    return (
+                      <tr
+                        key={entry.uid}
+                        className={
+                          entry.isSelf
+                            ? 'bg-emerald-50/80 font-semibold text-slate-900 dark:bg-emerald-950/40 dark:text-white'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }
+                      >
+                        <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate">{entry.displayName}</span>
+                            {isCustomFriend && activeFilter === 'friends' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveFriend(entry.uid)}
+                                aria-label={`Remove ${entry.displayName}`}
+                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-rose-600 dark:hover:bg-slate-800"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${getRankTextColor(
+                              entry.rankTier
+                            )}`}
+                          >
+                            <RankIcon tier={entry.rankTier} className="h-3.5 w-3.5" />
+                            <span>{entry.rankTier}</span>
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                          {entry.currentStreak}d
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                          {distKm.toFixed(1)}
+                        </td>
+                        <td className="py-2.5 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                          {ptsVal}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -588,3 +861,4 @@ export function RanksScreen({
     </div>
   );
 }
+

@@ -1,4 +1,5 @@
-import { SplitRecord } from '../types/run';
+import { RunGoalConfig, SplitRecord } from '../types/run';
+import { sanitizeGoalConfig } from './goalMode';
 import { AntiDriftSnapshot } from './gpsAccuracyEngine';
 
 export const ACTIVE_SESSION_KEY = 'exactrun_active_session_v1';
@@ -16,8 +17,18 @@ export interface ActiveRunSessionSnapshot {
   version: 1;
   savedAtMs: number;
   runStartIso: string;
+  runStartMs?: number;
   targetKm: number | null;
+  goalConfig?: RunGoalConfig | null;
+  goalTargetCompleted?: boolean;
+  intervalPhase?: 'work' | 'rest' | 'done';
+  intervalRound?: number;
+  intervalPhaseStartDistM?: number;
+  intervalPhaseStartElapsedSec?: number;
   isPaused: boolean;
+  autoPauseEnabled?: boolean;
+  isAutoPaused?: boolean;
+  lastMovementAtMs?: number;
   accumulatedActiveMs: number;
   activeSegmentStartMs: number | null;
   lastRecordedKm: number;
@@ -26,6 +37,7 @@ export interface ActiveRunSessionSnapshot {
   lastRecordedHalfKm: number;
   lastHalfKmSplitElapsedSec: number;
   splits500m: SplitRecord[];
+  routeElevations?: Array<number | null>;
   lastKnownPosition?: SavedPositionSnapshot | null;
   processor: AntiDriftSnapshot;
 }
@@ -80,6 +92,18 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
       return null;
     }
 
+    const fallbackStartMs =
+      typeof parsed.runStartIso === 'string' && Number.isFinite(new Date(parsed.runStartIso).getTime())
+        ? new Date(parsed.runStartIso).getTime()
+        : parsed.savedAtMs;
+
+    const validPhase =
+      parsed.intervalPhase === 'work' ||
+      parsed.intervalPhase === 'rest' ||
+      parsed.intervalPhase === 'done'
+        ? parsed.intervalPhase
+        : 'work';
+
     return {
       version: 1,
       savedAtMs: parsed.savedAtMs,
@@ -87,11 +111,33 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
         typeof parsed.runStartIso === 'string' && parsed.runStartIso.length >= 10
           ? parsed.runStartIso
           : new Date(parsed.savedAtMs).toISOString(),
+      runStartMs:
+        typeof parsed.runStartMs === 'number' && Number.isFinite(parsed.runStartMs)
+          ? parsed.runStartMs
+          : fallbackStartMs,
       targetKm:
         typeof parsed.targetKm === 'number' && parsed.targetKm > 0 && parsed.targetKm <= 500
           ? parsed.targetKm
           : null,
+      goalConfig: parsed.goalConfig ? sanitizeGoalConfig(parsed.goalConfig) : null,
+      goalTargetCompleted: Boolean(parsed.goalTargetCompleted),
+      intervalPhase: validPhase,
+      intervalRound: Math.max(1, Math.floor(Number(parsed.intervalRound) || 1)),
+      intervalPhaseStartDistM: Math.max(
+        0,
+        Number(parsed.intervalPhaseStartDistM) || 0
+      ),
+      intervalPhaseStartElapsedSec: Math.max(
+        0,
+        Number(parsed.intervalPhaseStartElapsedSec) || 0
+      ),
       isPaused: Boolean(parsed.isPaused),
+      autoPauseEnabled: Boolean(parsed.autoPauseEnabled),
+      isAutoPaused: Boolean(parsed.isAutoPaused),
+      lastMovementAtMs:
+        typeof parsed.lastMovementAtMs === 'number' && Number.isFinite(parsed.lastMovementAtMs)
+          ? parsed.lastMovementAtMs
+          : parsed.savedAtMs,
       accumulatedActiveMs: Math.max(0, parsed.accumulatedActiveMs),
       activeSegmentStartMs:
         typeof parsed.activeSegmentStartMs === 'number' &&
@@ -107,6 +153,9 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
         Number(parsed.lastHalfKmSplitElapsedSec) || 0
       ),
       splits500m: Array.isArray(parsed.splits500m) ? parsed.splits500m : [],
+      routeElevations: Array.isArray(parsed.routeElevations)
+        ? parsed.routeElevations
+        : undefined,
       lastKnownPosition: parseSavedPosition(parsed.lastKnownPosition),
       processor: parsed.processor,
     };

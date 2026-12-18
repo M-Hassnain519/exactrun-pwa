@@ -5,6 +5,7 @@ import {
   AppScreen,
   GamificationState,
   GpsReading,
+  RunGoalConfig,
   RunnerProfile,
   RunRecord,
   SignalQuality,
@@ -13,20 +14,28 @@ import {
 import {
   AntiDriftProcessor,
   classifySignalQuality,
+  haversineMeters,
 } from './utils/gpsAccuracyEngine';
 import {
-  announceKmSplit,
   cancelSpeech,
   CountdownDuration,
   createWakeLockController,
+  loadAutoPauseEnabled,
   loadCountdownSec,
+  loadSplitAlertCueMode,
+  loadSplitAlertInterval,
   loadVoiceAlertsEnabled,
   playCountdownTick,
-  playSplitBeep,
   primeSpeechVoices,
+  saveAutoPauseEnabled,
   saveCountdownSec,
+  saveSplitAlertCueMode,
+  saveSplitAlertInterval,
   saveVoiceAlertsEnabled,
-  triggerSplitVibration,
+  SplitAlertCueMode,
+  SplitAlertInterval,
+  triggerGoalOrPhaseCue,
+  triggerSplitCue,
   unlockAudio,
   unlockSpeech,
 } from './utils/feedback';
@@ -55,12 +64,25 @@ import {
   computeRunIntegritySeal,
   getLocalDateKey,
   getMondayWeekKey,
+  getStreakFreezeSummary,
   loadRewardedAdClaims,
   loadVerifiedGamificationState,
   previewRunPointsAward,
   reconcileGamificationFromRuns,
   recordVerifiedAdClaim,
 } from './utils/gamification';
+import {
+  computeLiveGoalProgress,
+  IntervalLiveState,
+  loadGoalConfig,
+  saveGoalConfig,
+} from './utils/goalMode';
+import {
+  computePersonalBests,
+  loadStreakProtectionPrefs,
+  saveStreakProtectionPrefs,
+  StreakProtectionPrefs,
+} from './utils/personalBests';
 import { RewardedAdCompletionResult } from './utils/adService';
 import {
   calculateRunCalories,
@@ -75,9 +97,15 @@ import {
 import {
   computeAggregateStats,
   deleteRunRecord,
+  enqueueSyncOp,
+  loadPendingSyncOps,
   loadRunHistory,
+  recoverRunsFromIndexedDBIfNeeded,
+  removeSyncOp,
+  replaceRunHistory,
   saveRunRecord,
   updateRunMetrics,
+  updateRunsSyncStatus,
   updateRunTitle,
 } from './utils/storage';
 import {
@@ -111,11 +139,14 @@ import { UpdateBanner } from './components/UpdateBanner';
 
 const INTRO_SEEN_KEY = 'exactrun_intro_seen_v1';
 
-function buildDefaultRunTitle(targetKm: number | null): string {
+function buildDefaultRunTitle(goal: RunGoalConfig, targetKm: number | null): string {
   const hour = new Date().getHours();
   const timeOfDay =
     hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
-  return targetKm ? `${timeOfDay} ${targetKm} km Run` : `${timeOfDay} Open Run`;
+  if (goal.mode !== 'free') {
+    return `${timeOfDay} ${goal.label}`;
+  }
+  return targetKm ? `${timeOfDay} ${targetKm} km Run` : `${timeOfDay} Free Run`;
 }
 
 export default function App() {
@@ -133,9 +164,26 @@ export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
 
   // Pre-run & live GPS telemetry state
-  const [targetKm, setTargetKm] = useState<number | null>(() =>
-    restoredSession ? restoredSession.targetKm : 5
+  const [goalConfig, setGoalConfig] = useState<RunGoalConfig>(() =>
+    restoredSession?.goalConfig ?? loadGoalConfig()
   );
+  const [streakProtection, setStreakProtection] = useState<StreakProtectionPrefs>(() =>
+    loadStreakProtectionPrefs()
+  );
+  const [intervalState, setIntervalState] = useState<IntervalLiveState | null>(() => {
+    const restoredGoal = restoredSession?.goalConfig;
+    if (restoredGoal?.mode === 'intervals') {
+      return {
+        phase: restoredSession?.intervalPhase ?? 'work',
+        round: restoredSession?.intervalRound ?? 1,
+        totalRounds: restoredGoal.intervalRounds ?? 5,
+        phaseStartDistM: restoredSession?.intervalPhaseStartDistM ?? 0,
+        phaseStartElapsedSec: restoredSession?.intervalPhaseStartElapsedSec ?? 0,
+      };
+    }
+    return null;
+  });
+  const targetKm = goalConfig.targetDistanceKm ?? null;
   const [signalQuality, setSignalQuality] = useState<SignalQuality>('acquiring');
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(() =>
     restoredSession?.lastKnownPosition ? restoredSession.lastKnownPosition.accuracy : null
@@ -166,13 +214,16 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() =>
+    loadPendingSyncOps().length
+  );
   const [authError, setAuthError] = useState<string | null>(null);
 
   // In-app version check state
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [isApplyingUpdate, setIsApplyingUpdate] = useState(false);
 
-  // Active run & countdown state
+  // Active run, Auto-Pause, Split Alerts & countdown state
   const [countdownSec, setCountdownSec] = useState<CountdownDuration>(() =>
     loadCountdownSec()
   );
@@ -183,8 +234,22 @@ export default function App() {
   const [voiceAlertsEnabled, setVoiceAlertsEnabled] = useState<boolean>(() =>
     loadVoiceAlertsEnabled()
   );
+  const [splitAlertInterval, setSplitAlertInterval] = useState<SplitAlertInterval>(() =>
+    loadSplitAlertInterval()
+  );
+  const [splitAlertCueMode, setSplitAlertCueMode] = useState<SplitAlertCueMode>(() =>
+    loadSplitAlertCueMode()
+  );
+  const [autoPauseEnabled, setAutoPauseEnabled] = useState<boolean>(() =>
+    restoredSession?.autoPauseEnabled !== undefined
+      ? restoredSession.autoPauseEnabled
+      : loadAutoPauseEnabled()
+  );
   const [isPaused, setIsPaused] = useState(() =>
     restoredSession ? restoredSession.isPaused : false
+  );
+  const [isAutoPaused, setIsAutoPaused] = useState(() =>
+    restoredSession ? Boolean(restoredSession.isAutoPaused) : false
   );
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [distanceMeters, setDistanceMeters] = useState(() =>
@@ -193,10 +258,20 @@ export default function App() {
   const [elapsedSec, setElapsedSec] = useState(() => {
     if (!restoredSession) return 0;
     let totalMs = restoredSession.accumulatedActiveMs;
-    if (!restoredSession.isPaused && restoredSession.activeSegmentStartMs !== null) {
+    if (
+      !restoredSession.isPaused &&
+      !restoredSession.isAutoPaused &&
+      restoredSession.activeSegmentStartMs !== null
+    ) {
       totalMs += Math.max(0, Date.now() - restoredSession.activeSegmentStartMs);
     }
     return Math.max(0, totalMs / 1000);
+  });
+  const [totalElapsedSec, setTotalElapsedSec] = useState(() => {
+    if (!restoredSession) return 0;
+    const startMs =
+      restoredSession.runStartMs ?? new Date(restoredSession.runStartIso).getTime();
+    return Number.isFinite(startMs) ? Math.max(0, (Date.now() - startMs) / 1000) : 0;
   });
   const [route, setRoute] = useState<Array<[number, number]>>(() =>
     restoredSession
@@ -227,8 +302,17 @@ export default function App() {
   // Refs for real-time GPS event handlers without stale closures
   const screenRef = useRef<AppScreen>(screen);
   const isPausedRef = useRef(isPaused);
+  const isAutoPausedRef = useRef(isAutoPaused);
+  const autoPauseEnabledRef = useRef(autoPauseEnabled);
+  const goalConfigRef = useRef<RunGoalConfig>(goalConfig);
+  const goalTargetCompletedRef = useRef<boolean>(
+    Boolean(restoredSession?.goalTargetCompleted)
+  );
+  const intervalStateRef = useRef<IntervalLiveState | null>(intervalState);
   const targetKmRef = useRef<number | null>(targetKm);
   const voiceAlertsEnabledRef = useRef(voiceAlertsEnabled);
+  const splitAlertIntervalRef = useRef<SplitAlertInterval>(splitAlertInterval);
+  const splitAlertCueModeRef = useRef<SplitAlertCueMode>(splitAlertCueMode);
   const processorRef = useRef(new AntiDriftProcessor());
   const wakeLockRef = useRef(createWakeLockController());
   const watchIdRef = useRef<number | null>(null);
@@ -245,6 +329,28 @@ export default function App() {
   const runStartIsoRef = useRef<string>(
     restoredSession ? restoredSession.runStartIso : new Date().toISOString()
   );
+  const runStartMsRef = useRef<number>(
+    restoredSession
+      ? restoredSession.runStartMs ?? new Date(restoredSession.runStartIso).getTime()
+      : Date.now()
+  );
+  const lastMovementAtMsRef = useRef<number>(
+    restoredSession ? restoredSession.lastMovementAtMs ?? Date.now() : Date.now()
+  );
+  const autoPauseAnchorRef = useRef<{
+    lat: number;
+    lng: number;
+    timestamp: number;
+  } | null>(null);
+  const autoPauseCandidateRef = useRef<{
+    lat: number;
+    lng: number;
+    timestamp: number;
+  } | null>(null);
+  const routeElevationsRef = useRef<Array<number | null>>(
+    restoredSession?.routeElevations ?? []
+  );
+  const firedSplitCuesRef = useRef<Set<string>>(new Set());
   const accumulatedActiveMsRef = useRef(
     restoredSession ? restoredSession.accumulatedActiveMs : 0
   );
@@ -285,14 +391,43 @@ export default function App() {
     if (!restoredSession) return;
     processorRef.current.restoreSnapshot(restoredSession.processor);
     setLiveAvgPaceSecPerKm(processorRef.current.getDynamicAvgPaceSecPerKm());
+
+    // Mark already-completed splits so restored runs never double-fire audio cues
+    const fired = new Set<string>();
+    for (const s of restoredSession.splits500m) {
+      if (!s.isPartial) fired.add(`500m-${s.kmIndex}`);
+    }
+    for (const s of restoredSession.splits) {
+      if (!s.isPartial) fired.add(`1km-${s.kmIndex}`);
+    }
+    firedSplitCuesRef.current = fired;
+
+    if (restoredSession.isAutoPaused) {
+      const lastPt = restoredSession.processor.acceptedRoute.slice(-1)[0];
+      if (lastPt) {
+        autoPauseAnchorRef.current = {
+          lat: lastPt.lat,
+          lng: lastPt.lng,
+          timestamp: lastPt.timestamp,
+        };
+      } else if (restoredSession.lastKnownPosition) {
+        autoPauseAnchorRef.current = {
+          lat: restoredSession.lastKnownPosition.lat,
+          lng: restoredSession.lastKnownPosition.lng,
+          timestamp: restoredSession.lastKnownPosition.timestamp,
+        };
+      }
+    }
+
     if (!restoredSession.isPaused && document.visibilityState === 'visible') {
       void wakeLockRef.current.acquire().then((locked) => setWakeLockActive(locked));
     }
   }, [restoredSession]);
 
   useEffect(() => {
-    targetKmRef.current = targetKm;
-  }, [targetKm]);
+    goalConfigRef.current = goalConfig;
+    targetKmRef.current = goalConfig.targetDistanceKm ?? null;
+  }, [goalConfig]);
 
   useEffect(() => {
     screenRef.current = screen;
@@ -303,8 +438,24 @@ export default function App() {
   }, [isPaused]);
 
   useEffect(() => {
+    isAutoPausedRef.current = isAutoPaused;
+  }, [isAutoPaused]);
+
+  useEffect(() => {
+    autoPauseEnabledRef.current = autoPauseEnabled;
+  }, [autoPauseEnabled]);
+
+  useEffect(() => {
     voiceAlertsEnabledRef.current = voiceAlertsEnabled;
   }, [voiceAlertsEnabled]);
+
+  useEffect(() => {
+    splitAlertIntervalRef.current = splitAlertInterval;
+  }, [splitAlertInterval]);
+
+  useEffect(() => {
+    splitAlertCueModeRef.current = splitAlertCueMode;
+  }, [splitAlertCueMode]);
 
   useEffect(() => {
     userRef.current = user;
@@ -313,6 +464,20 @@ export default function App() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  // Recover mirrored run history from IndexedDB if localStorage cache was cleared
+  useEffect(() => {
+    let mounted = true;
+    void recoverRunsFromIndexedDBIfNeeded().then((recovered) => {
+      if (!mounted || !recovered || recovered.length === 0) return;
+      setRuns(recovered);
+      const { state: recoveredGamification } = reconcileGamificationFromRuns(recovered);
+      setGamification(recoveredGamification);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const performCloudSyncForUser = useCallback(async (activeUser: User) => {
     // Never interrupt or stall an active GPS live run; defer sync until run completes/exits
@@ -332,6 +497,34 @@ export default function App() {
     try {
       await activeUser.getIdToken(false).catch(() => {});
 
+      // Replay queued offline edits/deletes/uploads first
+      const queuedOps = loadPendingSyncOps();
+      const runsSnapshotBeforeQueue = loadRunHistory();
+      for (const op of queuedOps) {
+        if (op.type === 'deleteRun') {
+          await retryTransient(() => deleteCloudRun(activeUser.uid, op.runId));
+          removeSyncOp(op.id);
+        } else if (op.type === 'updateTitle') {
+          await retryTransient(() => updateCloudRunTitle(activeUser.uid, op.runId, op.title));
+          removeSyncOp(op.id);
+        } else if (op.type === 'updateMetrics') {
+          await retryTransient(() =>
+            updateCloudRunMetrics(activeUser.uid, op.runId, {
+              distanceKm: op.distanceKm,
+              avgPaceSecPerKm: op.avgPaceSecPerKm,
+              calories: op.calories,
+            })
+          );
+          removeSyncOp(op.id);
+        } else if (op.type === 'upsertRun') {
+          const target = runsSnapshotBeforeQueue.find((r) => r.id === op.runId);
+          if (target) {
+            await retryTransient(() => syncSingleRunToCloud(activeUser.uid, target));
+          }
+          removeSyncOp(op.id);
+        }
+      }
+
       const localCurrent = loadRunHistory();
       const localAds = loadRewardedAdClaims();
 
@@ -341,15 +534,18 @@ export default function App() {
       const mergedAdClaims = await retryTransient(() =>
         restoreAdClaimsFromCloud(activeUser.uid, localAds)
       );
-      setRuns(mergedRuns);
 
       await retryTransient(() => backupRunsToCloud(activeUser.uid, mergedRuns));
       await retryTransient(() =>
         backupMissingAdClaimsToCloud(activeUser.uid, mergedAdClaims)
       );
 
+      const syncedRuns = updateRunsSyncStatus('all', 'synced');
+      setRuns(syncedRuns);
+      setPendingSyncCount(loadPendingSyncOps().length);
+
       const { state: nextGamification } = reconcileGamificationFromRuns(
-        mergedRuns,
+        syncedRuns,
         new Date(),
         mergedAdClaims
       );
@@ -380,6 +576,7 @@ export default function App() {
       setAuthError(null);
     } catch {
       pendingCloudSyncRef.current = true;
+      setPendingSyncCount(loadPendingSyncOps().length);
       const offline =
         typeof navigator !== 'undefined' && navigator.onLine === false;
       setAuthError(
@@ -511,8 +708,18 @@ export default function App() {
       version: 1,
       savedAtMs: lastDraftSaveMsRef.current,
       runStartIso: runStartIsoRef.current,
+      runStartMs: runStartMsRef.current,
       targetKm: targetKmRef.current,
+      goalConfig: goalConfigRef.current,
+      goalTargetCompleted: goalTargetCompletedRef.current,
+      intervalPhase: intervalStateRef.current?.phase,
+      intervalRound: intervalStateRef.current?.round,
+      intervalPhaseStartDistM: intervalStateRef.current?.phaseStartDistM,
+      intervalPhaseStartElapsedSec: intervalStateRef.current?.phaseStartElapsedSec,
       isPaused: isPausedRef.current,
+      autoPauseEnabled: autoPauseEnabledRef.current,
+      isAutoPaused: isAutoPausedRef.current,
+      lastMovementAtMs: lastMovementAtMsRef.current,
       accumulatedActiveMs: accumulatedActiveMsRef.current,
       activeSegmentStartMs: activeSegmentStartMsRef.current,
       lastRecordedKm: lastRecordedKmRef.current,
@@ -521,22 +728,134 @@ export default function App() {
       lastRecordedHalfKm: lastRecordedHalfKmRef.current,
       lastHalfKmSplitElapsedSec: lastHalfKmSplitElapsedSecRef.current,
       splits500m: splits500mRef.current,
+      routeElevations: routeElevationsRef.current,
       lastKnownPosition: currentPositionRef.current,
       processor: processorRef.current.exportSnapshot(),
     });
   }, []);
 
+  const evaluateGoalAndIntervals = useCallback(
+    (currentDistMeters: number, currentElapsedSec: number) => {
+      if (screenRef.current !== 'live') return;
+      const goal = goalConfigRef.current;
+      if (goal.mode === 'free') return;
+
+      if (
+        (goal.mode === 'distance' || goal.mode === 'target_pace') &&
+        typeof goal.targetDistanceKm === 'number' &&
+        goal.targetDistanceKm > 0 &&
+        !goalTargetCompletedRef.current &&
+        currentDistMeters >= goal.targetDistanceKm * 1000
+      ) {
+        goalTargetCompletedRef.current = true;
+        triggerGoalOrPhaseCue({
+          enabled: voiceAlertsEnabledRef.current,
+          cueMode: splitAlertCueModeRef.current,
+          kind: 'goal',
+          spokenText: `Target distance ${goal.targetDistanceKm.toFixed(1)} kilometers reached.`,
+        });
+        persistCurrentRunSnapshot();
+        return;
+      }
+
+      if (
+        goal.mode === 'time' &&
+        typeof goal.targetDurationSec === 'number' &&
+        goal.targetDurationSec > 0 &&
+        !goalTargetCompletedRef.current &&
+        currentElapsedSec >= goal.targetDurationSec
+      ) {
+        goalTargetCompletedRef.current = true;
+        triggerGoalOrPhaseCue({
+          enabled: voiceAlertsEnabledRef.current,
+          cueMode: splitAlertCueModeRef.current,
+          kind: 'goal',
+          spokenText: 'Time goal complete. Great run!',
+        });
+        persistCurrentRunSnapshot();
+        return;
+      }
+
+      if (goal.mode === 'intervals' && intervalStateRef.current) {
+        const st = intervalStateRef.current;
+        const workMeters = goal.workDistanceMeters ?? 500;
+        const restSec = goal.restDurationSec ?? 60;
+
+        if (st.phase === 'work' && currentDistMeters - st.phaseStartDistM >= workMeters) {
+          if (st.round >= st.totalRounds) {
+            const nextState: IntervalLiveState = {
+              ...st,
+              phase: 'done',
+              phaseStartDistM: currentDistMeters,
+              phaseStartElapsedSec: currentElapsedSec,
+            };
+            intervalStateRef.current = nextState;
+            setIntervalState(nextState);
+            goalTargetCompletedRef.current = true;
+            triggerGoalOrPhaseCue({
+              enabled: voiceAlertsEnabledRef.current,
+              cueMode: splitAlertCueModeRef.current,
+              kind: 'goal',
+              spokenText: 'Intervals complete. Great workout!',
+            });
+            persistCurrentRunSnapshot();
+          } else {
+            const nextState: IntervalLiveState = {
+              ...st,
+              phase: 'rest',
+              phaseStartDistM: currentDistMeters,
+              phaseStartElapsedSec: currentElapsedSec,
+            };
+            intervalStateRef.current = nextState;
+            setIntervalState(nextState);
+            triggerGoalOrPhaseCue({
+              enabled: voiceAlertsEnabledRef.current,
+              cueMode: splitAlertCueModeRef.current,
+              kind: 'work_done',
+              spokenText: `Interval ${st.round} complete. Rest ${restSec} seconds.`,
+            });
+            persistCurrentRunSnapshot();
+          }
+        } else if (
+          st.phase === 'rest' &&
+          currentElapsedSec - st.phaseStartElapsedSec >= restSec
+        ) {
+          const nextRound = st.round + 1;
+          const nextState: IntervalLiveState = {
+            ...st,
+            phase: 'work',
+            round: nextRound,
+            phaseStartDistM: currentDistMeters,
+            phaseStartElapsedSec: currentElapsedSec,
+          };
+          intervalStateRef.current = nextState;
+          setIntervalState(nextState);
+          triggerGoalOrPhaseCue({
+            enabled: voiceAlertsEnabledRef.current,
+            cueMode: splitAlertCueModeRef.current,
+            kind: 'rest_done',
+            spokenText: `Rest complete. Start interval ${nextRound} of ${st.totalRounds}.`,
+          });
+          persistCurrentRunSnapshot();
+        }
+      }
+    },
+    [persistCurrentRunSnapshot]
+  );
+
   const getCurrentElapsedSec = useCallback((): number => {
     let totalMs = accumulatedActiveMsRef.current;
-    if (activeSegmentStartMsRef.current !== null && !isPausedRef.current) {
+    if (
+      activeSegmentStartMsRef.current !== null &&
+      !isPausedRef.current &&
+      !isAutoPausedRef.current
+    ) {
       totalMs += Math.max(0, Date.now() - activeSegmentStartMsRef.current);
     }
     return Math.max(0, totalMs / 1000);
   }, []);
 
   const showSplitNotification = useCallback((split: SplitRecord) => {
-    playSplitBeep();
-    triggerSplitVibration();
     setActiveSplitBanner(split);
     if (splitBannerTimerRef.current !== null) {
       window.clearTimeout(splitBannerTimerRef.current);
@@ -580,6 +899,71 @@ export default function App() {
         return;
       }
 
+      // If Smart Auto-Pause is active, watch for genuine movement before resuming timer
+      if (isAutoPausedRef.current) {
+        if (reading.accuracy <= 15) {
+          const anchor = autoPauseAnchorRef.current;
+          if (!anchor) {
+            autoPauseAnchorRef.current = {
+              lat: reading.lat,
+              lng: reading.lng,
+              timestamp: reading.timestamp,
+            };
+            return;
+          }
+          const distFromAnchor = haversineMeters(
+            anchor.lat,
+            anchor.lng,
+            reading.lat,
+            reading.lng
+          );
+          if (distFromAnchor >= 6.5) {
+            const candidate = autoPauseCandidateRef.current;
+            let confirmedResume = distFromAnchor >= 11 && reading.accuracy <= 12;
+            if (!confirmedResume && candidate) {
+              const dtCand = (reading.timestamp - candidate.timestamp) / 1000;
+              if (dtCand >= 0.8 && dtCand <= 12) {
+                const candDist = haversineMeters(
+                  candidate.lat,
+                  candidate.lng,
+                  reading.lat,
+                  reading.lng
+                );
+                const candSpeed = candDist / dtCand;
+                if (candSpeed >= 0.7 && candSpeed <= 13.0) {
+                  confirmedResume = true;
+                }
+              }
+            }
+            if (!confirmedResume) {
+              autoPauseCandidateRef.current = {
+                lat: reading.lat,
+                lng: reading.lng,
+                timestamp: reading.timestamp,
+              };
+              return;
+            }
+
+            // Confirmed movement resumed -> exit Auto-Pause cleanly without losing route points
+            isAutoPausedRef.current = false;
+            setIsAutoPaused(false);
+            autoPauseAnchorRef.current = null;
+            autoPauseCandidateRef.current = null;
+            activeSegmentStartMsRef.current = nowMs;
+            lastMovementAtMsRef.current = nowMs;
+            processorRef.current.resetAnchorOnResume();
+            lastReadingDistanceMetersRef.current = processorRef.current.getDistanceMeters();
+            lastReadingElapsedSecRef.current = getCurrentElapsedSec();
+            void wakeLockRef.current.acquire().then((locked) => setWakeLockActive(locked));
+          } else {
+            autoPauseCandidateRef.current = null;
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+
       const prevDistMeters = lastReadingDistanceMetersRef.current;
       const prevElapsedSec = lastReadingElapsedSecRef.current;
 
@@ -593,6 +977,14 @@ export default function App() {
       setDistanceMeters(result.totalDistanceMeters);
       if (result.accepted) {
         setLiveAvgPaceSecPerKm(result.avgPaceSecPerKm);
+        if (result.deltaMeters >= 2.0 || processorRef.current.getRoute().length <= 1) {
+          lastMovementAtMsRef.current = nowMs;
+        }
+        const safeEle =
+          typeof reading.altitude === 'number' && Number.isFinite(reading.altitude)
+            ? reading.altitude
+            : null;
+        routeElevationsRef.current.push(safeEle);
       }
 
       if (result.accepted) {
@@ -604,6 +996,11 @@ export default function App() {
         const newDistMeters = result.totalDistanceMeters;
         const nowElapsedSec = getCurrentElapsedSec();
         setElapsedSec(nowElapsedSec);
+        const avgPaceNow =
+          result.avgPaceSecPerKm ??
+          (newDistMeters >= 50 && nowElapsedSec >= 10
+            ? nowElapsedSec / (newDistMeters / 1000)
+            : null);
 
         const distSpanM = Math.max(0.01, newDistMeters - prevDistMeters);
         const timeSpanSec = Math.max(0, nowElapsedSec - prevElapsedSec);
@@ -619,6 +1016,7 @@ export default function App() {
         // Check for completed 500m (0.50 km) splits (supports multi-split batch catch-up)
         const completedHalfKm = Math.floor(newDistMeters / 500);
         if (completedHalfKm > lastRecordedHalfKmRef.current) {
+          let latestHalfSplit: SplitRecord | null = null;
           while (lastRecordedHalfKmRef.current < completedHalfKm) {
             const nextHalfIdx = lastRecordedHalfKmRef.current + 1;
             const markMeters = nextHalfIdx * 500;
@@ -639,18 +1037,32 @@ export default function App() {
             lastRecordedHalfKmRef.current = nextHalfIdx;
             lastHalfKmSplitElapsedSecRef.current = markElapsed;
             splits500mRef.current = [...splits500mRef.current, newHalfSplit];
+            latestHalfSplit = newHalfSplit;
           }
           setSplits500m(splits500mRef.current);
+
+          if (latestHalfSplit && splitAlertIntervalRef.current === '500m') {
+            const cueKey = `500m-${latestHalfSplit.kmIndex}`;
+            if (!firedSplitCuesRef.current.has(cueKey)) {
+              firedSplitCuesRef.current.add(cueKey);
+              showSplitNotification(latestHalfSplit);
+              triggerSplitCue({
+                enabled: voiceAlertsEnabledRef.current,
+                interval: '500m',
+                cueMode: splitAlertCueModeRef.current,
+                splitIndex: latestHalfSplit.kmIndex,
+                cumulativeDurationSec: latestHalfSplit.cumulativeDurationSec,
+                splitPaceSecPerKm: latestHalfSplit.paceSecPerKm,
+                avgPaceSecPerKm: avgPaceNow,
+                cumulativeDistanceKm: newDistMeters / 1000,
+              });
+            }
+          }
         }
 
-        // Check for completed 1.00 km splits + voice / chime / vibration alerts
+        // Check for completed 1.00 km splits
         const completedKm = Math.floor(newDistMeters / 1000);
         if (completedKm > lastRecordedKmRef.current) {
-          const avgPaceNow =
-            result.avgPaceSecPerKm ??
-            (newDistMeters >= 50 && nowElapsedSec >= 10
-              ? nowElapsedSec / (newDistMeters / 1000)
-              : null);
           let latestCompletedSplit: SplitRecord | null = null;
 
           while (lastRecordedKmRef.current < completedKm) {
@@ -677,15 +1089,20 @@ export default function App() {
           }
 
           setSplits(splitsRef.current);
-          if (latestCompletedSplit) {
-            showSplitNotification(latestCompletedSplit);
-
-            if (voiceAlertsEnabledRef.current) {
-              announceKmSplit({
-                kmIndex: latestCompletedSplit.kmIndex,
+          if (latestCompletedSplit && splitAlertIntervalRef.current === '1km') {
+            const cueKey = `1km-${latestCompletedSplit.kmIndex}`;
+            if (!firedSplitCuesRef.current.has(cueKey)) {
+              firedSplitCuesRef.current.add(cueKey);
+              showSplitNotification(latestCompletedSplit);
+              triggerSplitCue({
+                enabled: voiceAlertsEnabledRef.current,
+                interval: '1km',
+                cueMode: splitAlertCueModeRef.current,
+                splitIndex: latestCompletedSplit.kmIndex,
                 cumulativeDurationSec: latestCompletedSplit.cumulativeDurationSec,
                 splitPaceSecPerKm: latestCompletedSplit.splitDurationSec,
                 avgPaceSecPerKm: avgPaceNow,
+                cumulativeDistanceKm: newDistMeters / 1000,
               });
             }
           }
@@ -693,12 +1110,18 @@ export default function App() {
 
         lastReadingDistanceMetersRef.current = newDistMeters;
         lastReadingElapsedSecRef.current = nowElapsedSec;
+        evaluateGoalAndIntervals(newDistMeters, nowElapsedSec);
         persistCurrentRunSnapshot();
       } else if (nowMs - lastDraftSaveMsRef.current >= 3000) {
         persistCurrentRunSnapshot();
       }
     },
-    [getCurrentElapsedSec, persistCurrentRunSnapshot, showSplitNotification]
+    [
+      evaluateGoalAndIntervals,
+      getCurrentElapsedSec,
+      persistCurrentRunSnapshot,
+      showSplitNotification,
+    ]
   );
 
   const startGpsWatch = useCallback(() => {
@@ -723,6 +1146,7 @@ export default function App() {
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
           timestamp: pos.timestamp || Date.now(),
+          altitude: pos.coords.altitude,
         });
       },
       (err) => {
@@ -889,14 +1313,59 @@ export default function App() {
     };
   }, [requestInitialOrRetryGps]);
 
-  // Wall-clock elapsed timer, live GPS stall watchdog, and periodic active session backup
+  // Wall-clock elapsed timer, Auto-Pause 10s idle detector, GPS stall watchdog & periodic snapshot
   useEffect(() => {
     if (screen !== 'live') {
       setIsGpsStale(false);
       return;
     }
     const timer = window.setInterval(() => {
-      setElapsedSec(getCurrentElapsedSec());
+      const nowMs = Date.now();
+      const activeMovingSec = getCurrentElapsedSec();
+      setElapsedSec(activeMovingSec);
+      setTotalElapsedSec(Math.max(0, (nowMs - runStartMsRef.current) / 1000));
+
+      if (!isPausedRef.current && !isAutoPausedRef.current) {
+        evaluateGoalAndIntervals(
+          processorRef.current.getDistanceMeters(),
+          activeMovingSec
+        );
+      }
+
+      if (
+        autoPauseEnabledRef.current &&
+        !isPausedRef.current &&
+        !isAutoPausedRef.current &&
+        activeMovingSec >= 5 &&
+        nowMs - lastMovementAtMsRef.current >= 10_000
+      ) {
+        if (activeSegmentStartMsRef.current !== null) {
+          accumulatedActiveMsRef.current += Math.max(
+            0,
+            nowMs - activeSegmentStartMsRef.current
+          );
+          activeSegmentStartMsRef.current = null;
+        }
+        const lastPt = processorRef.current.getRoute().slice(-1)[0];
+        if (lastPt) {
+          autoPauseAnchorRef.current = {
+            lat: lastPt.lat,
+            lng: lastPt.lng,
+            timestamp: lastPt.timestamp,
+          };
+        } else if (currentPositionRef.current) {
+          autoPauseAnchorRef.current = {
+            lat: currentPositionRef.current.lat,
+            lng: currentPositionRef.current.lng,
+            timestamp: currentPositionRef.current.timestamp,
+          };
+        }
+        autoPauseCandidateRef.current = null;
+        isAutoPausedRef.current = true;
+        setIsAutoPaused(true);
+        setElapsedSec(getCurrentElapsedSec());
+        persistCurrentRunSnapshot();
+      }
     }, 250);
     const snapshotTimer = window.setInterval(() => {
       persistCurrentRunSnapshot();
@@ -917,13 +1386,20 @@ export default function App() {
       window.clearInterval(snapshotTimer);
       window.clearInterval(gpsWatchdogTimer);
     };
-  }, [screen, getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground]);
+  }, [
+    screen,
+    evaluateGoalAndIntervals,
+    getCurrentElapsedSec,
+    persistCurrentRunSnapshot,
+    refreshGpsOnForeground,
+  ]);
 
   // Background & screen-off lifecycle: snapshot, graceful Wake Lock release, and foreground GPS/time resync
   useEffect(() => {
     const handleForegroundRestore = () => {
       if (screenRef.current === 'live') {
         setElapsedSec(getCurrentElapsedSec());
+        setTotalElapsedSec(Math.max(0, (Date.now() - runStartMsRef.current) / 1000));
         if (!isPausedRef.current) {
           void wakeLockRef.current.acquire().then((active) => {
             setWakeLockActive(active);
@@ -980,9 +1456,17 @@ export default function App() {
     unlockAudio();
     unlockSpeech();
     processorRef.current.reset();
-    runStartIsoRef.current = new Date().toISOString();
+    const startNowMs = Date.now();
+    runStartIsoRef.current = new Date(startNowMs).toISOString();
+    runStartMsRef.current = startNowMs;
+    lastMovementAtMsRef.current = startNowMs;
+    autoPauseAnchorRef.current = null;
+    autoPauseCandidateRef.current = null;
+    routeElevationsRef.current = [];
+    firedSplitCuesRef.current = new Set();
+
     accumulatedActiveMsRef.current = 0;
-    activeSegmentStartMsRef.current = Date.now();
+    activeSegmentStartMsRef.current = startNowMs;
     lastRecordedKmRef.current = 0;
     lastSplitElapsedSecRef.current = 0;
     splitsRef.current = [];
@@ -994,10 +1478,30 @@ export default function App() {
 
     setIsPaused(false);
     isPausedRef.current = false;
+    setIsAutoPaused(false);
+    isAutoPausedRef.current = false;
     setIsGpsStale(false);
+    goalTargetCompletedRef.current = false;
+
+    const currentGoal = goalConfigRef.current;
+    if (currentGoal.mode === 'intervals') {
+      const initInterval: IntervalLiveState = {
+        phase: 'work',
+        round: 1,
+        totalRounds: currentGoal.intervalRounds ?? 5,
+        phaseStartDistM: 0,
+        phaseStartElapsedSec: 0,
+      };
+      intervalStateRef.current = initInterval;
+      setIntervalState(initInterval);
+    } else {
+      intervalStateRef.current = null;
+      setIntervalState(null);
+    }
 
     setDistanceMeters(0);
     setElapsedSec(0);
+    setTotalElapsedSec(0);
     setLiveAvgPaceSecPerKm(null);
     setRoute([]);
     setSplits([]);
@@ -1017,6 +1521,7 @@ export default function App() {
         currentPosition.timestamp
       );
       if (seedRes.accepted) {
+        routeElevationsRef.current.push(null);
         setRoute(
           processorRef.current
             .getRoute()
@@ -1070,25 +1575,35 @@ export default function App() {
 
   const handleTogglePause = useCallback(() => {
     if (isPausedRef.current) {
-      // Resuming
-      activeSegmentStartMsRef.current = Date.now();
+      // Manual resume
+      const nowMs = Date.now();
+      activeSegmentStartMsRef.current = nowMs;
+      lastMovementAtMsRef.current = nowMs;
+      autoPauseAnchorRef.current = null;
+      autoPauseCandidateRef.current = null;
       processorRef.current.resetAnchorOnResume();
       lastReadingDistanceMetersRef.current = processorRef.current.getDistanceMeters();
       lastReadingElapsedSecRef.current = getCurrentElapsedSec();
       setIsPaused(false);
       isPausedRef.current = false;
+      setIsAutoPaused(false);
+      isAutoPausedRef.current = false;
       persistCurrentRunSnapshot();
       refreshGpsOnForeground();
       void wakeLockRef.current.acquire().then((locked) => {
         setWakeLockActive(locked);
       });
     } else {
-      // Pausing
-      if (activeSegmentStartMsRef.current !== null) {
+      // Manual pause
+      if (activeSegmentStartMsRef.current !== null && !isAutoPausedRef.current) {
         accumulatedActiveMsRef.current +=
           Date.now() - activeSegmentStartMsRef.current;
         activeSegmentStartMsRef.current = null;
       }
+      autoPauseAnchorRef.current = null;
+      autoPauseCandidateRef.current = null;
+      setIsAutoPaused(false);
+      isAutoPausedRef.current = false;
       setElapsedSec(getCurrentElapsedSec());
       setIsPaused(true);
       isPausedRef.current = true;
@@ -1099,11 +1614,17 @@ export default function App() {
   }, [getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground]);
 
   const handleFinishRun = useCallback(async () => {
-    if (activeSegmentStartMsRef.current !== null && !isPausedRef.current) {
+    if (
+      activeSegmentStartMsRef.current !== null &&
+      !isPausedRef.current &&
+      !isAutoPausedRef.current
+    ) {
       accumulatedActiveMsRef.current +=
         Date.now() - activeSegmentStartMsRef.current;
       activeSegmentStartMsRef.current = null;
     }
+    setIsAutoPaused(false);
+    isAutoPausedRef.current = false;
 
     clearActiveRunSession();
     await wakeLockRef.current.release();
@@ -1114,10 +1635,18 @@ export default function App() {
       1,
       Math.round(accumulatedActiveMsRef.current / 1000)
     );
+    const finalTotalElapsedSec = Math.max(
+      finalDurationSec,
+      Math.round((Date.now() - runStartMsRef.current) / 1000)
+    );
     const finalDistanceKm = processorRef.current.getDistanceMeters() / 1000;
     const finalRoute = processorRef.current
       .getRoute()
       .map((pt) => [pt.lat, pt.lng] as [number, number]);
+    const finalElevations =
+      routeElevationsRef.current.length === finalRoute.length
+        ? routeElevationsRef.current
+        : undefined;
     const finalStats = processorRef.current.getStats();
 
     // Append final partial 1 km split if >= 0.05 km beyond the last full kilometer
@@ -1188,22 +1717,31 @@ export default function App() {
       acceptedPoints: finalStats.acceptedPoints,
     });
 
+    const activeUser = userRef.current;
+    const activeGoal = goalConfigRef.current;
     const baseRecord: RunRecord = {
       id: runId,
-      title: buildDefaultRunTitle(targetKm),
+      title: buildDefaultRunTitle(activeGoal, targetKm),
       dateIso,
+      updatedAtIso: dateIso,
       targetKm,
+      goal: activeGoal,
+      goalCompleted: goalTargetCompletedRef.current,
       distanceKm: roundedDistanceKm,
       verifiedDistanceKm: roundedDistanceKm,
       integritySeal,
       durationSec: finalDurationSec,
+      movingDurationSec: finalDurationSec,
+      totalElapsedSec: finalTotalElapsedSec,
       avgPaceSecPerKm,
       bestSplitPaceSecPerKm,
       calories,
       splits: finalSplits,
       splits500m: finalSplits500m,
       route: finalRoute,
+      routeElevations: finalElevations,
       filterStats: finalStats,
+      syncStatus: activeUser ? 'pending' : 'local',
     };
 
     const currentLedger = reconcileGamificationFromRuns(loadRunHistory()).state;
@@ -1223,9 +1761,17 @@ export default function App() {
     setActiveSplitBanner(null);
     setScreen('summary');
 
-    // Auto-backup newly completed run & verified points/rank when signed in
-    const activeUser = userRef.current;
+    // Auto-backup newly completed run & verified points/rank when signed in (with offline retry queue)
     if (activeUser) {
+      const opId = `upsert_${runId}_${Date.now()}`;
+      enqueueSyncOp({
+        id: opId,
+        type: 'upsertRun',
+        runId,
+        createdAtMs: Date.now(),
+      });
+      setPendingSyncCount(loadPendingSyncOps().length);
+
       void Promise.all([
         retryTransient(() => syncSingleRunToCloud(activeUser.uid, record)),
         retryTransient(() =>
@@ -1235,10 +1781,22 @@ export default function App() {
             nextGamification
           )
         ),
-      ]).catch(() => {
-        pendingCloudSyncRef.current = true;
-        setAuthError('Run saved locally. Cloud backup will retry automatically when online.');
-      });
+      ])
+        .then(() => {
+          removeSyncOp(opId);
+          const syncedList = updateRunsSyncStatus([runId], 'synced');
+          setRuns(syncedList);
+          const refreshed = syncedList.find((r) => r.id === runId);
+          if (refreshed) setSelectedRun(refreshed);
+          setPendingSyncCount(loadPendingSyncOps().length);
+        })
+        .catch(() => {
+          pendingCloudSyncRef.current = true;
+          setPendingSyncCount(loadPendingSyncOps().length);
+          setAuthError(
+            'Run saved locally. Cloud backup will retry automatically when online.'
+          );
+        });
     }
   }, [targetKm]);
 
@@ -1252,16 +1810,46 @@ export default function App() {
   }, []);
 
   const handleUpdateTitle = (id: string, title: string) => {
-    const updated = updateRunTitle(id, title);
+    const activeUser = userRef.current;
+    const updated = updateRunTitle(
+      id,
+      title,
+      activeUser ? 'pending' : 'local'
+    );
     setRuns(updated);
     if (selectedRun && selectedRun.id === id) {
-      setSelectedRun({ ...selectedRun, title });
-    }
-    if (userRef.current) {
-      const uid = userRef.current.uid;
-      void retryTransient(() => updateCloudRunTitle(uid, id, title)).catch(() => {
-        pendingCloudSyncRef.current = true;
+      setSelectedRun({
+        ...selectedRun,
+        title,
+        syncStatus: activeUser ? 'pending' : 'local',
       });
+    }
+    if (activeUser) {
+      const uid = activeUser.uid;
+      const opId = `title_${id}_${Date.now()}`;
+      enqueueSyncOp({
+        id: opId,
+        type: 'updateTitle',
+        runId: id,
+        title,
+        createdAtMs: Date.now(),
+      });
+      setPendingSyncCount(loadPendingSyncOps().length);
+
+      void retryTransient(() => updateCloudRunTitle(uid, id, title))
+        .then(() => {
+          removeSyncOp(opId);
+          const syncedList = updateRunsSyncStatus([id], 'synced');
+          setRuns(syncedList);
+          setSelectedRun((prev) =>
+            prev && prev.id === id ? { ...prev, syncStatus: 'synced' } : prev
+          );
+          setPendingSyncCount(loadPendingSyncOps().length);
+        })
+        .catch(() => {
+          pendingCloudSyncRef.current = true;
+          setPendingSyncCount(loadPendingSyncOps().length);
+        });
     }
   };
 
@@ -1282,10 +1870,12 @@ export default function App() {
       profileRef.current
     );
 
+    const activeUser = userRef.current;
     const updated = updateRunMetrics(id, {
       distanceKm: cleanDistanceKm,
       avgPaceSecPerKm: nextAvgPace,
       calories: nextCalories,
+      syncStatus: activeUser ? 'pending' : 'local',
     });
     setRuns(updated);
     // Re-evaluate canonically to confirm post-run edits never grant extra points
@@ -1302,20 +1892,44 @@ export default function App() {
         distanceKm: cleanDistanceKm,
         avgPaceSecPerKm: nextAvgPace,
         calories: nextCalories,
+        syncStatus: activeUser ? 'pending' : 'local',
       });
     }
 
-    if (userRef.current) {
-      const uid = userRef.current.uid;
+    if (activeUser) {
+      const uid = activeUser.uid;
+      const opId = `metrics_${id}_${Date.now()}`;
+      enqueueSyncOp({
+        id: opId,
+        type: 'updateMetrics',
+        runId: id,
+        distanceKm: cleanDistanceKm,
+        avgPaceSecPerKm: nextAvgPace,
+        calories: nextCalories,
+        createdAtMs: Date.now(),
+      });
+      setPendingSyncCount(loadPendingSyncOps().length);
+
       void retryTransient(() =>
         updateCloudRunMetrics(uid, id, {
           distanceKm: cleanDistanceKm,
           avgPaceSecPerKm: nextAvgPace,
           calories: nextCalories,
         })
-      ).catch(() => {
-        pendingCloudSyncRef.current = true;
-      });
+      )
+        .then(() => {
+          removeSyncOp(opId);
+          const syncedList = updateRunsSyncStatus([id], 'synced');
+          setRuns(syncedList);
+          setSelectedRun((prev) =>
+            prev && prev.id === id ? { ...prev, syncStatus: 'synced' } : prev
+          );
+          setPendingSyncCount(loadPendingSyncOps().length);
+        })
+        .catch(() => {
+          pendingCloudSyncRef.current = true;
+          setPendingSyncCount(loadPendingSyncOps().length);
+        });
     }
   };
 
@@ -1330,6 +1944,15 @@ export default function App() {
     }
     if (userRef.current) {
       const activeUser = userRef.current;
+      const opId = `delete_${id}_${Date.now()}`;
+      enqueueSyncOp({
+        id: opId,
+        type: 'deleteRun',
+        runId: id,
+        createdAtMs: Date.now(),
+      });
+      setPendingSyncCount(loadPendingSyncOps().length);
+
       void Promise.all([
         deleteCloudRun(activeUser.uid, id),
         syncGamificationToCloud(
@@ -1337,9 +1960,15 @@ export default function App() {
           activeUser.displayName,
           nextGamification
         ),
-      ]).catch(() => {
-        // Non-blocking background sync
-      });
+      ])
+        .then(() => {
+          removeSyncOp(opId);
+          setPendingSyncCount(loadPendingSyncOps().length);
+        })
+        .catch(() => {
+          pendingCloudSyncRef.current = true;
+          setPendingSyncCount(loadPendingSyncOps().length);
+        });
     }
   };
 
@@ -1354,6 +1983,51 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleSelectSplitAlertInterval = useCallback((next: SplitAlertInterval) => {
+    setSplitAlertInterval(next);
+    splitAlertIntervalRef.current = next;
+    saveSplitAlertInterval(next);
+  }, []);
+
+  const handleSelectSplitAlertCueMode = useCallback((next: SplitAlertCueMode) => {
+    setSplitAlertCueMode(next);
+    splitAlertCueModeRef.current = next;
+    saveSplitAlertCueMode(next);
+  }, []);
+
+  const handleToggleAutoPauseEnabled = useCallback(() => {
+    setAutoPauseEnabled((prev) => {
+      const next = !prev;
+      autoPauseEnabledRef.current = next;
+      saveAutoPauseEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleImportRuns = useCallback(
+    (mergedRuns: RunRecord[], changedIds: string[]) => {
+      const saved = replaceRunHistory(mergedRuns);
+      setRuns(saved);
+      const { state: nextGamification } = reconcileGamificationFromRuns(saved);
+      setGamification(nextGamification);
+
+      const activeUser = userRef.current;
+      if (activeUser && changedIds.length > 0) {
+        for (const runId of changedIds) {
+          enqueueSyncOp({
+            id: `upsert_${runId}_${Date.now()}`,
+            type: 'upsertRun',
+            runId,
+            createdAtMs: Date.now(),
+          });
+        }
+        setPendingSyncCount(loadPendingSyncOps().length);
+        void performCloudSyncForUser(activeUser);
+      }
+    },
+    [performCloudSyncForUser]
+  );
 
   const handleSaveProfile = (nextProfile: RunnerProfile) => {
     const saved = saveRunnerProfile(nextProfile);
@@ -1551,7 +2225,56 @@ export default function App() {
     }
   };
 
+  const handleSelectGoalConfig = useCallback((nextGoal: RunGoalConfig) => {
+    setGoalConfig(nextGoal);
+    goalConfigRef.current = nextGoal;
+    targetKmRef.current = nextGoal.targetDistanceKm ?? null;
+    saveGoalConfig(nextGoal);
+  }, []);
+
+  const handleToggleStreakFreeze = useCallback(() => {
+    setStreakProtection((prev) => {
+      const next = saveStreakProtectionPrefs({
+        ...prev,
+        freezeEnabled: !prev.freezeEnabled,
+      });
+      const { state: nextGamification } = reconcileGamificationFromRuns(runs);
+      setGamification(nextGamification);
+      return next;
+    });
+  }, [runs]);
+
+  const handleDismissStreakWarning = useCallback(() => {
+    setStreakProtection((prev) =>
+      saveStreakProtectionPrefs({
+        ...prev,
+        dismissedWarningDateKey: gamification.todayDateKey,
+      })
+    );
+  }, [gamification.todayDateKey]);
+
   const aggregateStats = useMemo(() => computeAggregateStats(runs), [runs]);
+  const personalBestData = useMemo(
+    () => computePersonalBests(runs, gamification.maxStreak),
+    [runs, gamification.maxStreak]
+  );
+  const streakFreezeSummary = useMemo(
+    () => getStreakFreezeSummary(runs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runs, streakProtection.freezeEnabled, gamification.todayDateKey]
+  );
+  const weeklyDistanceKm = useMemo(
+    () =>
+      Number(
+        runs
+          .filter(
+            (r) => getMondayWeekKey(r.dateIso) === gamification.currentWeekKey
+          )
+          .reduce((acc, r) => acc + (Number(r.distanceKm) || 0), 0)
+          .toFixed(1)
+      ),
+    [runs, gamification.currentWeekKey]
+  );
   const avgPaceLive = liveAvgPaceSecPerKm;
   const liveCalories = useMemo(
     () =>
@@ -1562,6 +2285,18 @@ export default function App() {
       ),
     [distanceMeters, elapsedSec, profile]
   );
+  const liveGoalProgress = useMemo(
+    () =>
+      computeLiveGoalProgress({
+        goal: goalConfig,
+        distanceMeters,
+        elapsedSec,
+        avgPaceSecPerKm: avgPaceLive,
+        intervalState,
+      }),
+    [goalConfig, distanceMeters, elapsedSec, avgPaceLive, intervalState]
+  );
+
   const activePrimaryTab: PrimaryTab =
     screen === 'history' || screen === 'summary'
       ? 'history'
@@ -1586,6 +2321,7 @@ export default function App() {
           startTimestamp={countdownSession.startTimestamp}
           initialDurationMs={countdownSession.durationMs}
           targetKm={targetKm}
+          goalLabel={goalConfig.label}
           signalQuality={signalQuality}
           accuracyMeters={accuracyMeters}
           theme={theme}
@@ -1597,6 +2333,7 @@ export default function App() {
 
       <SplitBanner
         split={activeSplitBanner}
+        interval={splitAlertInterval}
         onDismiss={() => setActiveSplitBanner(null)}
       />
 
@@ -1659,14 +2396,20 @@ export default function App() {
           <LiveRunScreen
             distanceMeters={distanceMeters}
             elapsedSec={elapsedSec}
+            totalElapsedSec={totalElapsedSec}
             avgPaceSecPerKm={avgPaceLive}
             liveCalories={liveCalories}
             targetKm={targetKm}
+            goalConfig={goalConfig}
+            goalProgress={liveGoalProgress}
             signalQuality={signalQuality}
             accuracyMeters={accuracyMeters}
             isGpsStale={isGpsStale}
             wakeLockActive={wakeLockActive}
             voiceAlertsEnabled={voiceAlertsEnabled}
+            splitAlertInterval={splitAlertInterval}
+            autoPauseEnabled={autoPauseEnabled}
+            isAutoPaused={isAutoPaused}
             isPaused={isPaused}
             route={route}
             currentPosition={currentPosition}
@@ -1682,7 +2425,9 @@ export default function App() {
               run={selectedRun}
               profile={profile}
               currentStreak={gamification.currentStreak}
+              brokenPBs={personalBestData.brokenPBsByRunId[selectedRun.id] ?? []}
               theme={theme}
+              isSignedIn={Boolean(user)}
               onUpdateTitle={handleUpdateTitle}
               onUpdateDistance={handleUpdateDistance}
               onDeleteRun={handleDeleteRun}
@@ -1701,12 +2446,27 @@ export default function App() {
                     signalQuality={signalQuality}
                     accuracyMeters={accuracyMeters}
                     currentPosition={currentPosition}
-                    targetKm={targetKm}
-                    onSelectTargetKm={setTargetKm}
+                    goalConfig={goalConfig}
+                    onSelectGoalConfig={handleSelectGoalConfig}
                     countdownSec={countdownSec}
                     onSelectCountdownSec={handleSelectCountdownSec}
+                    autoPauseEnabled={autoPauseEnabled}
+                    onToggleAutoPause={handleToggleAutoPauseEnabled}
                     voiceAlertsEnabled={voiceAlertsEnabled}
                     onToggleVoiceAlerts={handleToggleVoiceAlerts}
+                    splitAlertInterval={splitAlertInterval}
+                    onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
+                    splitAlertCueMode={splitAlertCueMode}
+                    onSelectSplitAlertCueMode={handleSelectSplitAlertCueMode}
+                    currentStreak={gamification.currentStreak}
+                    todayQualifiedStreak={gamification.todayQualifiedStreak}
+                    streakFreezeEnabled={streakProtection.freezeEnabled}
+                    streakFreezeUsedThisWeek={streakFreezeSummary.freezeUsedThisWeek}
+                    streakWarningDismissed={
+                      streakProtection.dismissedWarningDateKey === gamification.todayDateKey
+                    }
+                    onDismissStreakWarning={handleDismissStreakWarning}
+                    onToggleStreakFreeze={handleToggleStreakFreeze}
                     onStartRun={handleRequestStartRun}
                     onRetryGps={requestInitialOrRetryGps}
                     gpsError={gpsError}
@@ -1719,12 +2479,21 @@ export default function App() {
                     runs={runs}
                     stats={aggregateStats}
                     profile={profile}
+                    personalBests={personalBestData.summary}
+                    brokenPBsByRunId={personalBestData.brokenPBsByRunId}
                     authReady={authReady}
                     user={user}
                     isSyncing={isSyncing}
+                    pendingSyncCount={pendingSyncCount}
                     authError={authError}
                     onSignIn={() => void handleSignIn()}
                     onSignOut={() => void handleSignOut()}
+                    onSyncNow={() => {
+                      if (userRef.current) {
+                        void performCloudSyncForUser(userRef.current);
+                      }
+                    }}
+                    onImportRuns={handleImportRuns}
                     onSelectRun={(run) => {
                       setSelectedRun(run);
                       setScreen('summary');
@@ -1741,6 +2510,8 @@ export default function App() {
                     <RanksScreen
                       gamification={gamification}
                       user={user}
+                      weeklyDistanceKm={weeklyDistanceKm}
+                      totalDistanceKm={aggregateStats.totalDistanceKm}
                       onGoToTrack={() => setScreen('calibration')}
                     />
                     <AdsterraBanner300x250 enabled={isActive} />
@@ -1752,6 +2523,11 @@ export default function App() {
                   profile={profile}
                   onSaveProfile={handleSaveProfile}
                   gamification={gamification}
+                  personalBests={personalBestData.summary}
+                  streakFreezeEnabled={streakProtection.freezeEnabled}
+                  streakFreezeUsedThisWeek={streakFreezeSummary.freezeUsedThisWeek}
+                  streakFreezeRestDayKey={streakFreezeSummary.freezeRestDayKey}
+                  onToggleStreakFreeze={handleToggleStreakFreeze}
                   onRewardedAdClaimed={handleRewardedAdClaimed}
                   theme={theme}
                   onChangeTheme={handleChangeTheme}

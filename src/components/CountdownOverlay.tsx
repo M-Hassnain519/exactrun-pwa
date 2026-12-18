@@ -10,6 +10,7 @@ interface CountdownOverlayProps {
   startTimestamp: number;
   initialDurationMs: number;
   targetKm: number | null;
+  goalLabel?: string;
   signalQuality: SignalQuality;
   accuracyMeters: number | null;
   theme: AppTheme;
@@ -25,6 +26,7 @@ export function CountdownOverlay({
   startTimestamp,
   initialDurationMs,
   targetKm,
+  goalLabel,
   signalQuality,
   accuracyMeters,
   theme,
@@ -145,7 +147,7 @@ export function CountdownOverlay({
         <div className="flex items-center justify-between">
           <BrandLogo theme={theme} size="lg" />
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {targetKm ? `Target ${targetKm.toFixed(1)} km` : 'Open Run'}
+            {goalLabel || (targetKm ? `Target ${targetKm.toFixed(1)} km` : 'Free Run')}
           </span>
         </div>
         <SignalIndicator quality={signalQuality} accuracyMeters={accuracyMeters} />

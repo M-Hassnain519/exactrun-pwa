@@ -76,9 +76,15 @@ export function triggerSplitVibration(): void {
 }
 
 const VOICE_ALERTS_STORAGE_KEY = 'exactrun_voice_alerts_v1';
+const SPLIT_ALERT_ENABLED_KEY = 'exactrun_split_alert_enabled_v1';
+const SPLIT_ALERT_INTERVAL_KEY = 'exactrun_split_alert_interval_v1';
+const SPLIT_ALERT_CUE_MODE_KEY = 'exactrun_split_alert_cue_mode_v1';
+const AUTO_PAUSE_STORAGE_KEY = 'exactrun_auto_pause_v1';
 const COUNTDOWN_STORAGE_KEY = 'exactrun_countdown_sec_v1';
 
 export type CountdownDuration = 0 | 3 | 5;
+export type SplitAlertInterval = '500m' | '1km';
+export type SplitAlertCueMode = 'beep_vibrate' | 'voice' | 'vibrate';
 
 export function loadCountdownSec(): CountdownDuration {
   try {
@@ -94,6 +100,60 @@ export function loadCountdownSec(): CountdownDuration {
 export function saveCountdownSec(sec: CountdownDuration): void {
   try {
     localStorage.setItem(COUNTDOWN_STORAGE_KEY, String(sec));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadAutoPauseEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTO_PAUSE_STORAGE_KEY);
+    return raw === '1' || raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveAutoPauseEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_PAUSE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadSplitAlertInterval(): SplitAlertInterval {
+  try {
+    const raw = localStorage.getItem(SPLIT_ALERT_INTERVAL_KEY);
+    return raw === '500m' ? '500m' : '1km';
+  } catch {
+    return '1km';
+  }
+}
+
+export function saveSplitAlertInterval(interval: SplitAlertInterval): void {
+  try {
+    localStorage.setItem(SPLIT_ALERT_INTERVAL_KEY, interval);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadSplitAlertCueMode(): SplitAlertCueMode {
+  try {
+    const raw = localStorage.getItem(SPLIT_ALERT_CUE_MODE_KEY);
+    if (raw === 'beep_vibrate' || raw === 'voice' || raw === 'vibrate') {
+      return raw;
+    }
+    return 'voice';
+  } catch {
+    return 'voice';
+  }
+}
+
+export function saveSplitAlertCueMode(mode: SplitAlertCueMode): void {
+  try {
+    localStorage.setItem(SPLIT_ALERT_CUE_MODE_KEY, mode);
   } catch {
     // Ignore storage errors
   }
@@ -125,6 +185,10 @@ export function playCountdownTick(finalGo = false): void {
 
 export function loadVoiceAlertsEnabled(): boolean {
   try {
+    const nextRaw = localStorage.getItem(SPLIT_ALERT_ENABLED_KEY);
+    if (nextRaw !== null) {
+      return nextRaw !== '0' && nextRaw !== 'false';
+    }
     const raw = localStorage.getItem(VOICE_ALERTS_STORAGE_KEY);
     if (raw === null) return true;
     return raw !== '0' && raw !== 'false';
@@ -135,6 +199,7 @@ export function loadVoiceAlertsEnabled(): boolean {
 
 export function saveVoiceAlertsEnabled(enabled: boolean): void {
   try {
+    localStorage.setItem(SPLIT_ALERT_ENABLED_KEY, enabled ? '1' : '0');
     localStorage.setItem(VOICE_ALERTS_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage errors
@@ -155,7 +220,7 @@ export function primeSpeechVoices(): void {
 
 /**
  * Prime speech synthesis on user tap so iOS/Android browsers permit
- * asynchronous spoken kilometer announcements during GPS watch callbacks.
+ * asynchronous spoken split announcements during GPS watch callbacks.
  */
 export function unlockSpeech(): void {
   try {
@@ -218,6 +283,8 @@ export function announceKmSplit(params: {
   cumulativeDurationSec: number;
   splitPaceSecPerKm: number;
   avgPaceSecPerKm: number | null;
+  interval?: SplitAlertInterval;
+  cumulativeDistanceKm?: number;
 }): void {
   try {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -227,11 +294,19 @@ export function announceKmSplit(params: {
     const elapsedSpeech = formatDurationForSpeech(params.cumulativeDurationSec);
     const splitPaceSpeech = formatPaceForSpeech(params.splitPaceSecPerKm);
     const avgPaceSpeech = formatPaceForSpeech(params.avgPaceSecPerKm);
+    const distKm =
+      typeof params.cumulativeDistanceKm === 'number'
+        ? params.cumulativeDistanceKm
+        : params.interval === '500m'
+        ? params.kmIndex * 0.5
+        : params.kmIndex;
 
-    const segments = [
-      `Kilometer ${params.kmIndex} complete.`,
-      `Elapsed time ${elapsedSpeech}.`,
-    ];
+    const headline =
+      params.interval === '500m'
+        ? `Split ${params.kmIndex}, ${distKm.toFixed(1)} kilometers complete.`
+        : `Kilometer ${params.kmIndex} complete.`;
+
+    const segments = [headline, `Elapsed time ${elapsedSpeech}.`];
 
     if (splitPaceSpeech) {
       segments.push(`Split pace ${splitPaceSpeech}.`);
@@ -249,6 +324,125 @@ export function announceKmSplit(params: {
   } catch {
     // Ignore speech synthesis errors on restricted environments
   }
+}
+
+export function triggerSplitCue(params: {
+  enabled: boolean;
+  interval: SplitAlertInterval;
+  cueMode: SplitAlertCueMode;
+  splitIndex: number;
+  cumulativeDurationSec: number;
+  splitPaceSecPerKm: number;
+  avgPaceSecPerKm: number | null;
+  cumulativeDistanceKm: number;
+}): void {
+  if (!params.enabled) return;
+
+  if (params.cueMode === 'vibrate') {
+    triggerSplitVibration();
+    return;
+  }
+
+  if (params.cueMode === 'beep_vibrate') {
+    playSplitBeep();
+    triggerSplitVibration();
+    return;
+  }
+
+  // 'voice': play subtle chime + tactile vibration + guarded speech announcement
+  playSplitBeep();
+  triggerSplitVibration();
+  announceKmSplit({
+    kmIndex: params.splitIndex,
+    cumulativeDurationSec: params.cumulativeDurationSec,
+    splitPaceSecPerKm: params.splitPaceSecPerKm,
+    avgPaceSecPerKm: params.avgPaceSecPerKm,
+    interval: params.interval,
+    cumulativeDistanceKm: params.cumulativeDistanceKm,
+  });
+}
+
+export function playGoalCompletionChime(
+  kind: 'goal' | 'work_done' | 'rest_done'
+): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    if (kind === 'goal') {
+      playTone(783.99, 0, 0.11);
+      playTone(1046.5, 0.12, 0.12);
+      playTone(1318.51, 0.25, 0.24);
+    } else if (kind === 'work_done') {
+      playTone(987.77, 0, 0.12);
+      playTone(783.99, 0.13, 0.18);
+    } else {
+      playTone(659.25, 0, 0.1);
+      playTone(987.77, 0.11, 0.18);
+    }
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+export function triggerGoalOrPhaseCue(params: {
+  enabled: boolean;
+  cueMode: SplitAlertCueMode;
+  kind: 'goal' | 'work_done' | 'rest_done';
+  spokenText: string;
+}): void {
+  if (!params.enabled) return;
+
+  if (params.cueMode === 'vibrate') {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(params.kind === 'goal' ? [220, 90, 220, 90, 280] : [180, 80, 180]);
+      }
+    } catch {
+      // Ignore unsupported vibration
+    }
+    return;
+  }
+
+  playGoalCompletionChime(params.kind);
+  triggerSplitVibration();
+
+  if (params.cueMode === 'voice') {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(params.spokenText);
+        utterance.lang = 'en-US';
+        utterance.rate = 1.02;
+        utterance.volume = 1.0;
+        synth.speak(utterance);
+      }
+    } catch {
+      // Ignore speech synthesis errors
+    }
+  }
+}
+
+export function isWakeLockSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 }
 
 export interface WakeLockController {

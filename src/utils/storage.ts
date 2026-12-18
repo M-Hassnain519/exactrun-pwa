@@ -1,7 +1,129 @@
-import { RunRecord } from '../types/run';
+import { RunRecord, RunSyncStatus } from '../types/run';
 
 const STORAGE_KEY = 'exactrun_runs_v1';
 const LEGACY_STORAGE_KEY = 'stridelock_runs_v1';
+const SYNC_QUEUE_KEY = 'exactrun_sync_queue_v1';
+const IDB_NAME = 'exactrun_db_v1';
+const IDB_STORE = 'runs';
+
+export type PendingSyncOp =
+  | {
+      id: string;
+      type: 'upsertRun';
+      runId: string;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      type: 'updateTitle';
+      runId: string;
+      title: string;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      type: 'updateMetrics';
+      runId: string;
+      distanceKm: number;
+      avgPaceSecPerKm: number | null;
+      calories: number;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      type: 'deleteRun';
+      runId: string;
+      createdAtMs: number;
+    };
+
+function openRunsDatabase(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const request = indexedDB.open(IDB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function mirrorRunsToIndexedDB(runs: RunRecord[]): Promise<void> {
+  const db = await openRunsDatabase();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.clear();
+      for (const run of runs) {
+        store.put(run);
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function recoverRunsFromIndexedDBIfNeeded(): Promise<RunRecord[] | null> {
+  if (loadRunHistory().length > 0) return null;
+  const db = await openRunsDatabase();
+  if (!db) return null;
+
+  const recovered = await new Promise<RunRecord[] | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const list = Array.isArray(req.result) ? (req.result as RunRecord[]) : [];
+        db.close();
+        resolve(list.length > 0 ? list : null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+
+  if (!recovered || recovered.length === 0) return null;
+  const sorted = [...recovered].sort(
+    (a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime()
+  );
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sorted));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return sorted;
+}
 
 export function loadRunHistory(): RunRecord[] {
   try {
@@ -25,26 +147,44 @@ export function loadRunHistory(): RunRecord[] {
 }
 
 export function saveRunRecord(record: RunRecord): RunRecord[] {
-  const existing = loadRunHistory().filter((r) => r.id !== record.id);
-  const updated = [record, ...existing];
+  const stamped: RunRecord = {
+    ...record,
+    updatedAtIso: record.updatedAtIso ?? new Date().toISOString(),
+  };
+  const existing = loadRunHistory().filter((r) => r.id !== stamped.id);
+  const updated = [stamped, ...existing];
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch {
     // Handle storage quota safely
   }
+  void mirrorRunsToIndexedDB(updated);
   return updated;
 }
 
-export function updateRunTitle(id: string, title: string): RunRecord[] {
+export function updateRunTitle(
+  id: string,
+  title: string,
+  syncStatus?: RunSyncStatus
+): RunRecord[] {
   const existing = loadRunHistory();
+  const nowIso = new Date().toISOString();
   const updated = existing.map((r) =>
-    r.id === id ? { ...r, title: title.trim() || r.title } : r
+    r.id === id
+      ? {
+          ...r,
+          title: title.trim() || r.title,
+          updatedAtIso: nowIso,
+          syncStatus: syncStatus ?? r.syncStatus,
+        }
+      : r
   );
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch {
     // Ignore storage error
   }
+  void mirrorRunsToIndexedDB(updated);
   return updated;
 }
 
@@ -54,9 +194,11 @@ export function updateRunMetrics(
     distanceKm: number;
     avgPaceSecPerKm: number | null;
     calories: number;
+    syncStatus?: RunSyncStatus;
   }
 ): RunRecord[] {
   const existing = loadRunHistory();
+  const nowIso = new Date().toISOString();
   const updated = existing.map((r) =>
     r.id === id
       ? {
@@ -68,6 +210,8 @@ export function updateRunMetrics(
           distanceKm: patch.distanceKm,
           avgPaceSecPerKm: patch.avgPaceSecPerKm,
           calories: patch.calories,
+          updatedAtIso: nowIso,
+          syncStatus: patch.syncStatus ?? r.syncStatus,
         }
       : r
   );
@@ -76,6 +220,7 @@ export function updateRunMetrics(
   } catch {
     // Ignore storage error
   }
+  void mirrorRunsToIndexedDB(updated);
   return updated;
 }
 
@@ -86,6 +231,7 @@ export function deleteRunRecord(id: string): RunRecord[] {
   } catch {
     // Ignore storage error
   }
+  void mirrorRunsToIndexedDB(updated);
   return updated;
 }
 
@@ -98,7 +244,72 @@ export function replaceRunHistory(runs: RunRecord[]): RunRecord[] {
   } catch {
     // Ignore storage error
   }
+  void mirrorRunsToIndexedDB(sorted);
   return sorted;
+}
+
+export function updateRunsSyncStatus(
+  runIds: string[] | 'all',
+  status: RunSyncStatus
+): RunRecord[] {
+  const existing = loadRunHistory();
+  const targetSet = runIds === 'all' ? null : new Set(runIds);
+  const updated = existing.map((run) =>
+    targetSet === null || targetSet.has(run.id)
+      ? { ...run, syncStatus: status }
+      : run
+  );
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage error
+  }
+  void mirrorRunsToIndexedDB(updated);
+  return updated;
+}
+
+export function loadPendingSyncOps(): PendingSyncOp[] {
+  try {
+    const raw = localStorage.getItem(SYNC_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PendingSyncOp[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function enqueueSyncOp(op: PendingSyncOp): PendingSyncOp[] {
+  const existing = loadPendingSyncOps();
+  // Deduplicate identical pending ops for the same runId/type
+  const filtered = existing.filter(
+    (item) => !(item.runId === op.runId && item.type === op.type)
+  );
+  const next = [...filtered, op];
+  try {
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage error
+  }
+  return next;
+}
+
+export function removeSyncOp(opId: string): PendingSyncOp[] {
+  const next = loadPendingSyncOps().filter((item) => item.id !== opId);
+  try {
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage error
+  }
+  return next;
+}
+
+export function clearPendingSyncOps(): void {
+  try {
+    localStorage.removeItem(SYNC_QUEUE_KEY);
+  } catch {
+    // Ignore storage error
+  }
 }
 
 export interface AggregateStats {

@@ -16,6 +16,7 @@ export interface GpsReading {
   lng: number;
   accuracy: number;
   timestamp: number;
+  altitude?: number | null;
 }
 
 export interface GpsPoint {
@@ -104,6 +105,25 @@ export interface GamificationState {
   weeklyPointsByWeek: Record<string, number>;
 }
 
+export type GoalModeType = 'free' | 'distance' | 'time' | 'target_pace' | 'intervals';
+
+export interface RunGoalConfig {
+  mode: GoalModeType;
+  targetDistanceKm?: number | null;
+  targetDurationSec?: number | null;
+  targetPaceSecPerKm?: number | null;
+  intervalRounds?: number;
+  workDistanceMeters?: number;
+  restDurationSec?: number;
+  label: string;
+}
+
+export type PersonalBestKind =
+  | 'best_1km'
+  | 'best_2km'
+  | 'best_5km'
+  | 'longest_run';
+
 export interface LeaderboardEntry {
   uid: string;
   displayName: string;
@@ -112,15 +132,22 @@ export interface LeaderboardEntry {
   totalPoints: number;
   currentStreak: number;
   rankTier: RankTier;
+  weeklyDistanceKm?: number;
+  totalDistanceKm?: number;
   isSelf?: boolean;
   isBenchmark?: boolean;
 }
+
+export type RunSyncStatus = 'synced' | 'pending' | 'local';
 
 export interface RunRecord {
   id: string;
   title: string;
   dateIso: string;
+  updatedAtIso?: string;
   targetKm: number | null;
+  goal?: RunGoalConfig | null;
+  goalCompleted?: boolean;
   distanceKm: number;
   verifiedDistanceKm?: number;
   pointsAwarded?: number;
@@ -128,11 +155,15 @@ export interface RunRecord {
   streakBonusAwarded?: number;
   integritySeal?: string;
   durationSec: number;
+  movingDurationSec?: number;
+  totalElapsedSec?: number;
   avgPaceSecPerKm: number | null;
   bestSplitPaceSecPerKm: number | null;
   calories?: number;
   splits: SplitRecord[];
   splits500m?: SplitRecord[];
   route: Array<[number, number]>;
+  routeElevations?: Array<number | null>;
   filterStats: FilterStats;
+  syncStatus?: RunSyncStatus;
 }

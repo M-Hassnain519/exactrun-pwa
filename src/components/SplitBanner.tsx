@@ -4,10 +4,21 @@ import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 
 interface SplitBannerProps {
   split: SplitRecord | null;
+  interval?: '500m' | '1km';
   onDismiss: () => void;
 }
 
-export function SplitBanner({ split, onDismiss }: SplitBannerProps) {
+export function SplitBanner({
+  split,
+  interval = '1km',
+  onDismiss,
+}: SplitBannerProps) {
+  const headline = split
+    ? interval === '500m'
+      ? `Split #${split.kmIndex} · ${(split.kmIndex * 0.5).toFixed(1)} km Complete`
+      : `Kilometer ${split.kmIndex} Complete`
+    : '';
+
   return (
     <AnimatePresence>
       {split && (
@@ -27,7 +38,7 @@ export function SplitBanner({ split, onDismiss }: SplitBannerProps) {
           >
             <div>
               <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                Kilometer {split.kmIndex} Complete
+                {headline}
               </div>
               <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
                 Elapsed {formatDuration(split.cumulativeDurationSec)}

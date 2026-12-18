@@ -478,6 +478,7 @@ function mapCloudDocToRunRecord(data: CloudRunDocument): RunRecord {
       rejectedSpeedSpike: 0,
       acceptedPoints: 0,
     },
+    syncStatus: 'synced',
   };
 }
 
@@ -485,9 +486,31 @@ export function mergeRunLists(
   localRuns: RunRecord[],
   cloudRuns: RunRecord[]
 ): RunRecord[] {
+  const localById = new Map<string, RunRecord>();
+  for (const run of localRuns) {
+    localById.set(run.id, run);
+  }
+
   const byId = new Map<string, RunRecord>();
-  for (const run of cloudRuns) {
-    byId.set(run.id, run);
+  for (const cloudRun of cloudRuns) {
+    const local = localById.get(cloudRun.id);
+    if (local) {
+      byId.set(cloudRun.id, {
+        ...cloudRun,
+        movingDurationSec: local.movingDurationSec,
+        totalElapsedSec: local.totalElapsedSec,
+        routeElevations: local.routeElevations,
+        updatedAtIso: local.updatedAtIso,
+        runPointsAwarded: local.runPointsAwarded,
+        streakBonusAwarded: local.streakBonusAwarded,
+        syncStatus: local.syncStatus === 'pending' ? 'pending' : 'synced',
+      });
+    } else {
+      byId.set(cloudRun.id, {
+        ...cloudRun,
+        syncStatus: 'synced',
+      });
+    }
   }
   for (const run of localRuns) {
     if (!byId.has(run.id)) {

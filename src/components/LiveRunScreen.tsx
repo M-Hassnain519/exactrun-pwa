@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { AlertTriangle, Lock, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react';
-import { SignalQuality, SplitRecord } from '../types/run';
+import { AlertTriangle, Lock, Pause, PauseCircle, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { RunGoalConfig, SignalQuality, SplitRecord } from '../types/run';
+import { SplitAlertInterval } from '../utils/feedback';
+import { LiveGoalProgress } from '../utils/goalMode';
 import {
   formatDistanceKm,
   formatDuration,
@@ -13,14 +15,20 @@ import { SignalIndicator } from './SignalIndicator';
 interface LiveRunScreenProps {
   distanceMeters: number;
   elapsedSec: number;
+  totalElapsedSec?: number;
   avgPaceSecPerKm: number | null;
   liveCalories?: number;
   targetKm: number | null;
+  goalConfig?: RunGoalConfig | null;
+  goalProgress?: LiveGoalProgress | null;
   signalQuality: SignalQuality;
   accuracyMeters: number | null;
   isGpsStale?: boolean;
   wakeLockActive: boolean;
   voiceAlertsEnabled: boolean;
+  splitAlertInterval?: SplitAlertInterval;
+  autoPauseEnabled?: boolean;
+  isAutoPaused?: boolean;
   isPaused: boolean;
   route: Array<[number, number]>;
   currentPosition: { lat: number; lng: number; accuracy: number } | null;
@@ -34,14 +42,20 @@ interface LiveRunScreenProps {
 export function LiveRunScreen({
   distanceMeters,
   elapsedSec,
+  totalElapsedSec = elapsedSec,
   avgPaceSecPerKm,
   liveCalories = 0,
   targetKm,
+  goalConfig,
+  goalProgress,
   signalQuality,
   accuracyMeters,
   isGpsStale = false,
   wakeLockActive,
   voiceAlertsEnabled,
+  splitAlertInterval = '1km',
+  autoPauseEnabled = false,
+  isAutoPaused = false,
   isPaused,
   route,
   currentPosition,
@@ -55,12 +69,18 @@ export function LiveRunScreen({
   const [splitInterval, setSplitInterval] = useState<'500m' | '1km'>('500m');
 
   const distanceKm = distanceMeters / 1000;
-  const targetProgressPct =
-    targetKm && targetKm > 0 ? Math.min(100, (distanceKm / targetKm) * 100) : null;
-  const remainingKm =
-    targetKm && targetKm > 0 ? Math.max(0, targetKm - distanceKm) : null;
+  const fallbackPct =
+    !goalProgress && targetKm && targetKm > 0
+      ? Math.min(100, (distanceKm / targetKm) * 100)
+      : null;
+  const fallbackRemainingKm =
+    !goalProgress && targetKm && targetKm > 0
+      ? Math.max(0, targetKm - distanceKm)
+      : null;
 
   const isWeakSignal = signalQuality === 'weak';
+  const showTotalElapsed =
+    autoPauseEnabled || totalElapsedSec - elapsedSec >= 2;
 
   return (
     <div className="space-y-5">
@@ -88,7 +108,11 @@ export function LiveRunScreen({
             ) : (
               <VolumeX className="h-3.5 w-3.5" />
             )}
-            <span>{voiceAlertsEnabled ? 'Voice On' : 'Muted'}</span>
+            <span>
+              {voiceAlertsEnabled
+                ? `${splitAlertInterval === '500m' ? '500m' : '1 km'} On`
+                : 'Muted'}
+            </span>
           </button>
 
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-slate-500 dark:text-slate-400">
@@ -98,8 +122,26 @@ export function LiveRunScreen({
         </div>
       </div>
 
+      {/* AUTO-PAUSED Banner */}
+      {isAutoPaused && !isPaused && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200"
+          role="status"
+        >
+          <div className="flex items-center gap-2.5">
+            <PauseCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              AUTO-PAUSED — Timer paused while stopped. Move to auto-resume.
+            </span>
+          </div>
+          <span className="rounded-full bg-amber-200/80 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-900 whitespace-nowrap dark:bg-amber-500/20 dark:text-amber-300">
+            AUTO-PAUSED
+          </span>
+        </div>
+      )}
+
       {/* Weak or reconnecting GPS notice */}
-      {isWeakSignal && !isPaused && (
+      {isWeakSignal && !isPaused && !isAutoPaused && (
         <div
           className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200"
           role="status"
@@ -110,7 +152,7 @@ export function LiveRunScreen({
           </span>
         </div>
       )}
-      {!isWeakSignal && isGpsStale && !isPaused && (
+      {!isWeakSignal && isGpsStale && !isPaused && !isAutoPaused && (
         <div
           className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200"
           role="status"
@@ -128,10 +170,16 @@ export function LiveRunScreen({
           {/* Core Anchor: Exact Distance */}
           <div className="border-b border-slate-100 pb-5 dark:border-slate-800">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Distance</span>
-              {isPaused && (
-                <span className="font-semibold text-amber-600 dark:text-amber-400">Paused</span>
-              )}
+              <span>Distance{goalConfig && goalConfig.mode !== 'free' ? ` · ${goalConfig.label}` : ''}</span>
+              {isPaused ? (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                  Paused
+                </span>
+              ) : isAutoPaused ? (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                  AUTO-PAUSED
+                </span>
+              ) : null}
             </div>
             <div className="mt-1 flex items-baseline gap-2.5">
               <span className="font-display text-6xl font-bold tracking-tight tabular-nums text-slate-900 sm:text-7xl dark:text-white">
@@ -140,23 +188,69 @@ export function LiveRunScreen({
               <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">km</span>
             </div>
 
-            {targetProgressPct !== null && remainingKm !== null && targetKm !== null && (
+            {goalProgress ? (
               <div className="mt-4 space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                  <span>Target {targetKm.toFixed(1)} km</span>
-                  <span>
-                    {remainingKm > 0
-                      ? `${remainingKm.toFixed(3)} km left`
-                      : 'Target reached'}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {goalProgress.title}
                   </span>
+                  <div className="flex items-center gap-2">
+                    {goalProgress.aheadBehindLabel && (
+                      <span
+                        className={`font-mono text-xs font-bold ${
+                          goalProgress.aheadBehindState === 'ahead'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : goalProgress.aheadBehindState === 'behind'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-sky-600 dark:text-sky-400'
+                        }`}
+                      >
+                        {goalProgress.aheadBehindLabel}
+                      </span>
+                    )}
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {goalProgress.rightLabel}
+                    </span>
+                  </div>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                   <div
-                    className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-500"
-                    style={{ width: `${targetProgressPct}%` }}
+                    className={`h-full rounded-full transition-[width] duration-300 ${
+                      goalProgress.intervalPhase === 'rest'
+                        ? 'bg-sky-500 dark:bg-sky-400'
+                        : goalProgress.isTargetCompleted
+                        ? 'bg-emerald-500 dark:bg-emerald-400'
+                        : 'bg-emerald-600 dark:bg-emerald-500'
+                    }`}
+                    style={{ width: `${goalProgress.progressPct}%` }}
                   />
                 </div>
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  <span>{goalProgress.leftLabel}</span>
+                  <span>{Math.round(goalProgress.progressPct)}%</span>
+                </div>
               </div>
+            ) : (
+              fallbackPct !== null &&
+              fallbackRemainingKm !== null &&
+              targetKm !== null && (
+                <div className="mt-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                    <span>Target {targetKm.toFixed(1)} km</span>
+                    <span>
+                      {fallbackRemainingKm > 0
+                        ? `${fallbackRemainingKm.toFixed(3)} km left`
+                        : 'Target reached'}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-500"
+                      style={{ width: `${fallbackPct}%` }}
+                    />
+                  </div>
+                </div>
+              )
             )}
           </div>
 
@@ -171,11 +265,17 @@ export function LiveRunScreen({
             </div>
 
             <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/75">
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Time</div>
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {showTotalElapsed ? 'Moving Time' : 'Time'}
+              </div>
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 sm:text-2xl dark:text-white">
                 {formatDuration(elapsedSec)}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">elapsed</div>
+              <div className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {showTotalElapsed
+                  ? `Total ${formatDuration(totalElapsedSec)}`
+                  : 'elapsed'}
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/75">

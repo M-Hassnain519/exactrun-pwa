@@ -1,26 +1,32 @@
 import { User } from 'firebase/auth';
-import { Cloud, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Clock, Cloud, HardDrive, LogIn, LogOut, RefreshCw } from 'lucide-react';
 
 interface CloudSyncStripProps {
   authReady: boolean;
   user: User | null;
   isSyncing: boolean;
+  pendingSyncCount?: number;
   authError: string | null;
   onSignIn: () => void;
   onSignOut: () => void;
+  onSyncNow?: () => void;
 }
 
 export function CloudSyncStrip({
   authReady,
   user,
   isSyncing,
+  pendingSyncCount = 0,
   authError,
   onSignIn,
   onSignOut,
+  onSyncNow,
 }: CloudSyncStripProps) {
   const displayLabel = user
     ? user.displayName || user.email || 'Google Account'
     : null;
+
+  const hasPending = pendingSyncCount > 0;
 
   return (
     <div className="space-y-1.5">
@@ -28,7 +34,11 @@ export function CloudSyncStrip({
         <div className="flex min-w-0 items-center gap-2.5 text-xs">
           <Cloud
             className={`h-4 w-4 shrink-0 ${
-              user ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+              user
+                ? hasPending
+                  ? 'text-amber-500 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-400 dark:text-slate-500'
             }`}
           />
           {!authReady ? (
@@ -37,30 +47,50 @@ export function CloudSyncStrip({
               <span>Checking sync...</span>
             </span>
           ) : user ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="truncate font-medium text-slate-800 dark:text-slate-100">
                 {displayLabel}
               </span>
-              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                {isSyncing ? 'Syncing...' : 'Auto-saved'}
-              </span>
+              {isSyncing ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 whitespace-nowrap dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  <span>Syncing...</span>
+                </span>
+              ) : hasPending ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 whitespace-nowrap dark:bg-amber-950/60 dark:text-amber-300">
+                  <Clock className="h-3 w-3" />
+                  <span>Pending Sync ({pendingSyncCount})</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 whitespace-nowrap dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>Synced</span>
+                </span>
+              )}
             </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
               <span className="font-medium text-slate-800 dark:text-slate-100">Guest Mode</span>
-              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-                ·
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
+                <HardDrive className="h-3 w-3" />
+                <span>Local Only</span>
               </span>
-              <span className="text-slate-500 dark:text-slate-400">Saved on device</span>
             </div>
           )}
         </div>
 
         {authReady && (
-          <div className="shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {user && hasPending && onSyncNow && !isSyncing && (
+              <button
+                type="button"
+                onClick={onSyncNow}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-100 whitespace-nowrap dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Retry Sync</span>
+              </button>
+            )}
             {user ? (
               <button
                 type="button"

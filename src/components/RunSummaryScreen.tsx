@@ -1,8 +1,27 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Pencil, Share2, Trash2, X } from 'lucide-react';
-import { RunnerProfile, RunRecord } from '../types/run';
+import {
+  ArrowLeft,
+  Award,
+  Check,
+  CheckCircle2,
+  Clock,
+  Download,
+  HardDrive,
+  Pencil,
+  Share2,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { PersonalBestKind, RunnerProfile, RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
+import { getPersonalBestLabel } from '../utils/personalBests';
 import { calculateRunCalories } from '../utils/profile';
+import {
+  buildRunGpx,
+  buildRunsJsonExport,
+  downloadTextFile,
+  sanitizeFilenameSlug,
+} from '../utils/runExport';
 import { formatHalfKmMarkLabel, getRunHalfKmSplits } from '../utils/splits';
 import { AppTheme } from '../utils/theme';
 import { RouteMap } from './RouteMap';
@@ -12,7 +31,9 @@ interface RunSummaryScreenProps {
   run: RunRecord;
   profile: RunnerProfile;
   currentStreak?: number;
+  brokenPBs?: PersonalBestKind[];
   theme: AppTheme;
+  isSignedIn?: boolean;
   onUpdateTitle: (id: string, title: string) => void;
   onUpdateDistance: (id: string, nextDistanceKm: number) => void;
   onDeleteRun: (id: string) => void;
@@ -23,7 +44,9 @@ export function RunSummaryScreen({
   run,
   profile,
   currentStreak = 0,
+  brokenPBs = [],
   theme,
+  isSignedIn = false,
   onUpdateTitle,
   onUpdateDistance,
   onDeleteRun,
@@ -86,6 +109,31 @@ export function RunSummaryScreen({
     }
     setEditingDistance(false);
   };
+
+  const handleExportGpx = () => {
+    const gpx = buildRunGpx(run);
+    const datePart = run.dateIso.slice(0, 10);
+    downloadTextFile(
+      `${sanitizeFilenameSlug(run.title)}-${datePart}.gpx`,
+      gpx,
+      'application/gpx+xml'
+    );
+  };
+
+  const handleExportJson = () => {
+    const json = buildRunsJsonExport([run]);
+    const datePart = run.dateIso.slice(0, 10);
+    downloadTextFile(
+      `${sanitizeFilenameSlug(run.title)}-${datePart}.json`,
+      json,
+      'application/json'
+    );
+  };
+
+  const movingSec = run.movingDurationSec ?? run.durationSec;
+  const hasSeparateElapsed =
+    typeof run.totalElapsedSec === 'number' &&
+    run.totalElapsedSec - movingSec >= 2;
 
   return (
     <div className="space-y-6">
@@ -157,7 +205,11 @@ export function RunSummaryScreen({
             <span>{formattedDate}</span>
             <span aria-hidden="true">·</span>
             <span>
-              {run.targetKm ? `Target ${run.targetKm.toFixed(1)} km` : 'Open Run'}
+              {run.goal && run.goal.mode !== 'free'
+                ? `${run.goal.label}${run.goalCompleted ? ' ✓' : ''}`
+                : run.targetKm
+                ? `Target ${run.targetKm.toFixed(1)} km`
+                : 'Free Run'}
             </span>
             {typeof run.pointsAwarded === 'number' && run.pointsAwarded > 0 && (
               <>
@@ -167,24 +219,68 @@ export function RunSummaryScreen({
                 </span>
               </>
             )}
+            <span aria-hidden="true">·</span>
+            {isSignedIn && run.syncStatus === 'pending' ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                <Clock className="h-3 w-3" />
+                <span>Pending Sync</span>
+              </span>
+            ) : isSignedIn && run.syncStatus === 'synced' ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                <span>Synced</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <HardDrive className="h-3 w-3" />
+                <span>Local Only</span>
+              </span>
+            )}
           </div>
+
+          {brokenPBs.length > 0 && (
+            <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200">
+              <Award className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+              <span>
+                New Personal Best: {brokenPBs.map(getPersonalBestLabel).join(' · ')}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex flex-wrap shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setShowShareModal(true)}
-            className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            className="flex min-h-[42px] items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           >
             <Share2 className="h-4 w-4" />
             <span>Share</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportGpx}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>GPX</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>JSON</span>
           </button>
 
           {!confirmDelete ? (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+              className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
             >
               <Trash2 className="h-4 w-4" />
               <span>Delete</span>
@@ -193,7 +289,7 @@ export function RunSummaryScreen({
             <button
               type="button"
               onClick={() => onDeleteRun(run.id)}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 whitespace-nowrap"
+              className="flex min-h-[42px] items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 whitespace-nowrap"
             >
               <span>Confirm Delete</span>
             </button>
@@ -288,10 +384,17 @@ export function RunSummaryScreen({
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Duration</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
-            {formatDuration(run.durationSec)}
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {hasSeparateElapsed ? 'Moving Time' : 'Duration'}
           </div>
+          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
+            {formatDuration(movingSec)}
+          </div>
+          {hasSeparateElapsed && typeof run.totalElapsedSec === 'number' && (
+            <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+              Total elapsed {formatDuration(run.totalElapsedSec)}
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">

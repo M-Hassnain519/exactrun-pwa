@@ -9,6 +9,7 @@ import {
   WeekEvaluationNotice,
 } from '../types/run';
 import { haversineMeters } from './gpsAccuracyEngine';
+import { loadStreakProtectionPrefs } from './personalBests';
 
 export const POINTS_PER_KM = 10;
 export const DAILY_RUN_POINTS_CAP = 50; // 5.0 km/day cap
@@ -530,10 +531,15 @@ export function reconcileGamificationFromRuns(
   }
 
   // Compute chronological streak metrics across qualifying >= 2.0 km days
+  // With optional 1 Rest Day / Freeze per Monday–Sunday week when enabled
+  const { freezeEnabled } = loadStreakProtectionPrefs();
   const qualifyingDates = Object.values(dailyLedger)
     .filter((d) => d.qualifiedStreak)
     .map((d) => d.dateKey)
     .sort();
+
+  const frozenWeeksUsed = new Set<string>();
+  const bridgedRestDateKeys = new Set<string>();
 
   let maxStreak = 0;
   let runningStreak = 0;
@@ -542,6 +548,20 @@ export function reconcileGamificationFromRuns(
   for (const dKey of qualifyingDates) {
     if (prevDate && addDaysToDateKey(prevDate, 1) === dKey) {
       runningStreak += 1;
+    } else if (
+      freezeEnabled &&
+      prevDate &&
+      addDaysToDateKey(prevDate, 2) === dKey
+    ) {
+      const missedDay = addDaysToDateKey(prevDate, 1);
+      const missedWeek = getMondayWeekKey(missedDay);
+      if (!frozenWeeksUsed.has(missedWeek)) {
+        frozenWeeksUsed.add(missedWeek);
+        bridgedRestDateKeys.add(missedDay);
+        runningStreak += 1;
+      } else {
+        runningStreak = 1;
+      }
     } else {
       runningStreak = 1;
     }
@@ -552,17 +572,38 @@ export function reconcileGamificationFromRuns(
   }
 
   // Active streak is alive if the runner qualified today OR yesterday
+  // (or 2 days ago if weekly 1 Rest Day Freeze is enabled and unused for yesterday's week)
   let currentStreak = 0;
   if (qualifyingDates.length > 0) {
     const qualifyingSet = new Set(qualifyingDates);
-    let cursor = qualifyingSet.has(todayDateKey)
+    const twoDaysAgoDateKey = addDaysToDateKey(todayDateKey, -2);
+    const yesterdayWeekKey = getMondayWeekKey(yesterdayDateKey);
+
+    let cursor: string | null = qualifyingSet.has(todayDateKey)
       ? todayDateKey
       : qualifyingSet.has(yesterdayDateKey)
       ? yesterdayDateKey
       : null;
 
-    while (cursor && qualifyingSet.has(cursor)) {
-      currentStreak += 1;
+    if (
+      !cursor &&
+      freezeEnabled &&
+      qualifyingSet.has(twoDaysAgoDateKey) &&
+      !frozenWeeksUsed.has(yesterdayWeekKey)
+    ) {
+      bridgedRestDateKeys.add(yesterdayDateKey);
+      frozenWeeksUsed.add(yesterdayWeekKey);
+      cursor = twoDaysAgoDateKey;
+    }
+
+    while (cursor) {
+      if (qualifyingSet.has(cursor)) {
+        currentStreak += 1;
+      } else if (bridgedRestDateKeys.has(cursor)) {
+        // Protected rest day keeps the streak intact without adding extra day count
+      } else {
+        break;
+      }
       cursor = addDaysToDateKey(cursor, -1);
     }
   }
@@ -984,14 +1025,17 @@ export function buildWeeklyBotRunners(
 
   const entries: LeaderboardEntry[] = computed.map(({ bot, weeklyPoints, currentStreak }) => {
     nextSnapshot[bot.uid] = { weeklyPoints, currentStreak };
+    const totalPts = bot.tierBaseTotalPts + weeklyPoints;
     return {
       uid: bot.uid,
       displayName: bot.displayName,
       weekKey,
       weeklyPoints,
-      totalPoints: bot.tierBaseTotalPts + weeklyPoints,
+      totalPoints: totalPts,
       currentStreak,
       rankTier: bot.rankTier,
+      weeklyDistanceKm: Number((weeklyPoints / 11.2).toFixed(1)),
+      totalDistanceKm: Number((totalPts / 11.2).toFixed(1)),
       isBenchmark: true,
     };
   });
@@ -1010,6 +1054,16 @@ export function sortLeaderboardEntries(entries: LeaderboardEntry[]): Leaderboard
   });
 }
 
+export function sortLeaderboardOverall(entries: LeaderboardEntry[]): LeaderboardEntry[] {
+  return [...entries].sort((a, b) => {
+    if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+    if (b.weeklyPoints !== a.weeklyPoints) return b.weeklyPoints - a.weeklyPoints;
+    if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
+    if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
+    return a.displayName.localeCompare(b.displayName);
+  });
+}
+
 /**
  * Combines real user / cloud leaderboard entries with deterministic weekly AI runners
  * so standings always feel active and place the real user at their exact true rank.
@@ -1017,7 +1071,8 @@ export function sortLeaderboardEntries(entries: LeaderboardEntry[]): Leaderboard
 export function mergeLeaderboardWithBots(
   state: GamificationState,
   selfDisplayName = 'You',
-  cloudEntries: LeaderboardEntry[] | null = null
+  cloudEntries: LeaderboardEntry[] | null = null,
+  selfDistances?: { weeklyDistanceKm?: number; totalDistanceKm?: number }
 ): LeaderboardEntry[] {
   const weekKey = state.currentWeekKey;
   const selfEntry: LeaderboardEntry = {
@@ -1028,6 +1083,10 @@ export function mergeLeaderboardWithBots(
     totalPoints: state.totalPoints,
     currentStreak: state.currentStreak,
     rankTier: state.rankTier,
+    weeklyDistanceKm:
+      selfDistances?.weeklyDistanceKm ?? Number((state.weeklyPoints / 11).toFixed(1)),
+    totalDistanceKm:
+      selfDistances?.totalDistanceKm ?? Number((state.totalPoints / 11).toFixed(1)),
     isSelf: true,
   };
 
@@ -1048,12 +1107,22 @@ export function mergeLeaderboardWithBots(
           totalPoints: state.totalPoints,
           currentStreak: state.currentStreak,
           rankTier: state.rankTier,
+          weeklyDistanceKm:
+            selfDistances?.weeklyDistanceKm ?? Number((state.weeklyPoints / 11).toFixed(1)),
+          totalDistanceKm:
+            selfDistances?.totalDistanceKm ?? Number((state.totalPoints / 11).toFixed(1)),
           isSelf: true,
         };
         realEntries.push(syncedSelf);
         usedNames.add(syncedSelf.displayName.toLowerCase());
       } else {
-        realEntries.push(entry);
+        realEntries.push({
+          ...entry,
+          weeklyDistanceKm:
+            entry.weeklyDistanceKm ?? Number((entry.weeklyPoints / 11.2).toFixed(1)),
+          totalDistanceKm:
+            entry.totalDistanceKm ?? Number((entry.totalPoints / 11.2).toFixed(1)),
+        });
         usedNames.add(entry.displayName.toLowerCase());
       }
     }
@@ -1073,6 +1142,21 @@ export function mergeLeaderboardWithBots(
   return sortLeaderboardEntries([...realEntries, ...filteredBots]);
 }
 
+export function buildOverallLeaderboard(
+  state: GamificationState,
+  selfDisplayName = 'You',
+  cloudEntries: LeaderboardEntry[] | null = null,
+  selfDistances?: { weeklyDistanceKm?: number; totalDistanceKm?: number }
+): LeaderboardEntry[] {
+  const merged = mergeLeaderboardWithBots(
+    state,
+    selfDisplayName,
+    cloudEntries,
+    selfDistances
+  );
+  return sortLeaderboardOverall(merged);
+}
+
 /**
  * Generates deterministic local benchmark rows alongside the user's verified entry
  * when running offline or without cloud sign-in.
@@ -1083,3 +1167,274 @@ export function buildFallbackLeaderboard(
 ): LeaderboardEntry[] {
   return mergeLeaderboardWithBots(state, selfDisplayName, null);
 }
+
+// ============================================================================
+// Lightweight Friends / Group Invite Code Standings (Local-first, zero Firestore breakage)
+// ============================================================================
+
+export const FRIENDS_GROUP_STORAGE_KEY = 'exactrun_friends_group_v1';
+
+export interface CustomGroupMember {
+  uid: string;
+  displayName: string;
+  weeklyPoints: number;
+  totalPoints: number;
+  currentStreak: number;
+  rankTier: RankTier;
+}
+
+export interface FriendsGroupState {
+  groupCode: string;
+  groupName: string;
+  customMembers: CustomGroupMember[];
+}
+
+function generateDefaultGroupCode(): string {
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `ER-${suffix}`;
+}
+
+export function sanitizeGroupCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 14);
+}
+
+export function loadFriendsGroup(): FriendsGroupState {
+  try {
+    const raw = localStorage.getItem(FRIENDS_GROUP_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<FriendsGroupState>;
+      const code = sanitizeGroupCode(parsed?.groupCode || '');
+      if (code.length >= 3) {
+        return {
+          groupCode: code,
+          groupName:
+            typeof parsed?.groupName === 'string' && parsed.groupName.trim()
+              ? parsed.groupName.trim().slice(0, 32)
+              : `Group ${code}`,
+          customMembers: Array.isArray(parsed?.customMembers)
+            ? parsed.customMembers.filter(
+                (m): m is CustomGroupMember =>
+                  Boolean(m && typeof m.uid === 'string' && typeof m.displayName === 'string')
+              )
+            : [],
+        };
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  const initial: FriendsGroupState = {
+    groupCode: generateDefaultGroupCode(),
+    groupName: 'Morning Pacers',
+    customMembers: [],
+  };
+  saveFriendsGroup(initial);
+  return initial;
+}
+
+export function saveFriendsGroup(group: FriendsGroupState): FriendsGroupState {
+  try {
+    localStorage.setItem(FRIENDS_GROUP_STORAGE_KEY, JSON.stringify(group));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return group;
+}
+
+export function createOrJoinFriendsGroup(
+  codeInput: string,
+  nameInput?: string
+): FriendsGroupState {
+  const cleanCode = sanitizeGroupCode(codeInput) || generateDefaultGroupCode();
+  const existing = loadFriendsGroup();
+  const next: FriendsGroupState = {
+    groupCode: cleanCode,
+    groupName:
+      nameInput && nameInput.trim()
+        ? nameInput.trim().slice(0, 32)
+        : existing.groupCode === cleanCode
+        ? existing.groupName
+        : `Squad ${cleanCode}`,
+    customMembers: existing.groupCode === cleanCode ? existing.customMembers : [],
+  };
+  return saveFriendsGroup(next);
+}
+
+export function addFriendToGroup(
+  displayNameInput: string,
+  weeklyPtsHint?: number
+): FriendsGroupState {
+  const group = loadFriendsGroup();
+  const cleanName = displayNameInput.trim().slice(0, 24);
+  if (!cleanName) return group;
+  if (
+    group.customMembers.some(
+      (m) => m.displayName.toLowerCase() === cleanName.toLowerCase()
+    )
+  ) {
+    return group;
+  }
+
+  const hashNum = parseInt(fnv1aDigest(`${group.groupCode}|${cleanName}`), 16);
+  const weeklyPts =
+    typeof weeklyPtsHint === 'number' && Number.isFinite(weeklyPtsHint)
+      ? Math.max(0, Math.round(weeklyPtsHint))
+      : 35 + (hashNum % 165);
+  const rankTier: RankTier =
+    weeklyPts >= 260
+      ? 'Platinum 1'
+      : weeklyPts >= 180
+      ? 'Gold 2'
+      : weeklyPts >= 110
+      ? 'Gold 1'
+      : weeklyPts >= 60
+      ? 'Bronze 2'
+      : 'Bronze 1';
+
+  const member: CustomGroupMember = {
+    uid: `friend_${fnv1aDigest(cleanName)}`,
+    displayName: cleanName,
+    weeklyPoints: weeklyPts,
+    totalPoints: weeklyPts + 80 + (hashNum % 320),
+    currentStreak: 1 + (hashNum % 9),
+    rankTier,
+  };
+
+  return saveFriendsGroup({
+    ...group,
+    customMembers: [...group.customMembers, member],
+  });
+}
+
+export function removeFriendFromGroup(uid: string): FriendsGroupState {
+  const group = loadFriendsGroup();
+  return saveFriendsGroup({
+    ...group,
+    customMembers: group.customMembers.filter((m) => m.uid !== uid),
+  });
+}
+
+export function buildFriendsGroupLeaderboard(
+  state: GamificationState,
+  group: FriendsGroupState,
+  selfDisplayName = 'You',
+  cloudEntries: LeaderboardEntry[] | null = null,
+  selfDistances?: { weeklyDistanceKm?: number; totalDistanceKm?: number }
+): LeaderboardEntry[] {
+  const allWeek = mergeLeaderboardWithBots(
+    state,
+    selfDisplayName,
+    cloudEntries,
+    selfDistances
+  );
+  const selfRow = allWeek.find((e) => e.isSelf);
+  const pool = allWeek.filter((e) => !e.isSelf);
+
+  // Deterministically select 4 group peers seeded by the active groupCode so any two runners
+  // sharing the same group code get a consistent competitive squad alongside their added friends.
+  const seededHash = parseInt(fnv1aDigest(`GROUP|${group.groupCode}`), 16);
+  const selectedPeers: LeaderboardEntry[] = [];
+  if (pool.length > 0) {
+    const startIdx = seededHash % pool.length;
+    const count = Math.min(4, pool.length);
+    for (let i = 0; i < count; i++) {
+      const candidate = pool[(startIdx + i * 2) % pool.length];
+      if (!selectedPeers.some((p) => p.uid === candidate.uid)) {
+        selectedPeers.push(candidate);
+      }
+    }
+  }
+
+  const customRows: LeaderboardEntry[] = group.customMembers.map((m) => ({
+    uid: m.uid,
+    displayName: m.displayName,
+    weekKey: state.currentWeekKey,
+    weeklyPoints: m.weeklyPoints,
+    totalPoints: m.totalPoints,
+    currentStreak: m.currentStreak,
+    rankTier: m.rankTier,
+    weeklyDistanceKm: Number((m.weeklyPoints / 11).toFixed(1)),
+    totalDistanceKm: Number((m.totalPoints / 11).toFixed(1)),
+  }));
+
+  const combined = [
+    ...(selfRow ? [selfRow] : []),
+    ...customRows,
+    ...selectedPeers,
+  ];
+  return sortLeaderboardEntries(combined);
+}
+
+export function getStreakFreezeSummary(
+  runs: RunRecord[],
+  now: Date = new Date()
+): {
+  freezeEnabled: boolean;
+  freezeUsedThisWeek: boolean;
+  freezeRestDayKey: string | null;
+} {
+  const { freezeEnabled } = loadStreakProtectionPrefs();
+  if (!freezeEnabled) {
+    return {
+      freezeEnabled: false,
+      freezeUsedThisWeek: false,
+      freezeRestDayKey: null,
+    };
+  }
+  const todayKey = getLocalDateKey(now);
+  const weekKey = getMondayWeekKey(now);
+  const yesterdayKey = addDaysToDateKey(todayKey, -1);
+  const twoDaysAgoKey = addDaysToDateKey(todayKey, -2);
+
+  const qualifyingDates = Array.from(
+    new Set(
+      runs
+        .filter((r) => getVerifiedDistanceForPoints(r) >= MIN_STREAK_DISTANCE_KM)
+        .map((r) => getLocalDateKey(r.dateIso))
+    )
+  ).sort();
+
+  const qualifyingSet = new Set(qualifyingDates);
+  const usedWeeks = new Set<string>();
+  let currentWeekRestDay: string | null = null;
+
+  for (let i = 1; i < qualifyingDates.length; i++) {
+    const prev = qualifyingDates[i - 1];
+    const curr = qualifyingDates[i];
+    if (addDaysToDateKey(prev, 2) === curr) {
+      const missedDay = addDaysToDateKey(prev, 1);
+      const missedWeek = getMondayWeekKey(missedDay);
+      if (!usedWeeks.has(missedWeek)) {
+        usedWeeks.add(missedWeek);
+        if (missedWeek === weekKey) {
+          currentWeekRestDay = missedDay;
+        }
+      }
+    }
+  }
+
+  if (
+    !qualifyingSet.has(todayKey) &&
+    !qualifyingSet.has(yesterdayKey) &&
+    qualifyingSet.has(twoDaysAgoKey)
+  ) {
+    const yWeek = getMondayWeekKey(yesterdayKey);
+    if (!usedWeeks.has(yWeek)) {
+      usedWeeks.add(yWeek);
+      if (yWeek === weekKey) {
+        currentWeekRestDay = yesterdayKey;
+      }
+    }
+  }
+
+  return {
+    freezeEnabled: true,
+    freezeUsedThisWeek: usedWeeks.has(weekKey),
+    freezeRestDayKey: currentWeekRestDay,
+  };
+}
+
