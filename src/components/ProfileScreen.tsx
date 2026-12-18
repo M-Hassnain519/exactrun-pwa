@@ -35,6 +35,7 @@ interface ProfileScreenProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onOpenDemo: () => void;
+  isActiveTab?: boolean;
 }
 
 const GENDER_OPTIONS: Array<{ value: RunnerGender; label: string }> = [
@@ -58,6 +59,7 @@ export function ProfileScreen({
   onSignIn,
   onSignOut,
   onOpenDemo,
+  isActiveTab = true,
 }: ProfileScreenProps) {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [ageInput, setAgeInput] = useState<string>(
@@ -160,7 +162,7 @@ export function ProfileScreen({
       />
 
       {/* App Theme Switch (Light default / Dark) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs sm:px-5 dark:border-slate-800/90 dark:bg-[#11192B]">
         <div>
           <div className="text-sm font-semibold text-slate-900 dark:text-white">
             App Theme
@@ -170,7 +172,7 @@ export function ProfileScreen({
           </p>
         </div>
         <div
-          className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
+          className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
           role="group"
           aria-label="App Theme"
         >
@@ -178,7 +180,7 @@ export function ProfileScreen({
             type="button"
             onClick={() => onChangeTheme('light')}
             aria-pressed={theme === 'light'}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               theme === 'light'
                 ? 'bg-emerald-600 text-white shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -191,9 +193,9 @@ export function ProfileScreen({
             type="button"
             onClick={() => onChangeTheme('dark')}
             aria-pressed={theme === 'dark'}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               theme === 'dark'
-                ? 'bg-emerald-600 text-white shadow-2xs'
+                ? 'bg-emerald-500 text-slate-950 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
@@ -206,7 +208,7 @@ export function ProfileScreen({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         <form
           onSubmit={handleSubmit}
-          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900"
+          className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7 dark:border-slate-800/90 dark:bg-[#11192B]"
         >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -356,7 +358,7 @@ export function ProfileScreen({
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <button
               type="submit"
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
             >
               {savedNotice && <Check className="h-4 w-4" />}
               <span>{savedNotice ? 'Profile Saved' : 'Save Profile'}</span>
@@ -365,7 +367,7 @@ export function ProfileScreen({
             <button
               type="button"
               onClick={onOpenDemo}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <PlayCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <span>Quick Guide</span>
@@ -374,7 +376,7 @@ export function ProfileScreen({
         </form>
 
         {/* Live BMI & Calorie Estimate Card */}
-        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800/90 dark:bg-[#11192B]">
           <div>
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Body Mass Index (BMI)
@@ -434,7 +436,7 @@ export function ProfileScreen({
       />
 
       {/* Centered 300x250 Banner Ad */}
-      <AdsterraBanner300x250 enabled={!isRewardModalOpen} />
+      <AdsterraBanner300x250 enabled={isActiveTab && !isRewardModalOpen} />
 
       {/* Profile Footer: Legal & Store Compliance Links */}
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">

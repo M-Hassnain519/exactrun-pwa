@@ -5,6 +5,13 @@ export const ACTIVE_SESSION_KEY = 'exactrun_active_session_v1';
 export const RUN_ENDED_EVENT = 'exactrun:run-ended';
 const MAX_SESSION_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
 
+export interface SavedPositionSnapshot {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  timestamp: number;
+}
+
 export interface ActiveRunSessionSnapshot {
   version: 1;
   savedAtMs: number;
@@ -19,7 +26,31 @@ export interface ActiveRunSessionSnapshot {
   lastRecordedHalfKm: number;
   lastHalfKmSplitElapsedSec: number;
   splits500m: SplitRecord[];
+  lastKnownPosition?: SavedPositionSnapshot | null;
   processor: AntiDriftSnapshot;
+}
+
+function parseSavedPosition(raw: unknown): SavedPositionSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<SavedPositionSnapshot>;
+  if (
+    typeof candidate.lat !== 'number' ||
+    !Number.isFinite(candidate.lat) ||
+    typeof candidate.lng !== 'number' ||
+    !Number.isFinite(candidate.lng) ||
+    typeof candidate.accuracy !== 'number' ||
+    !Number.isFinite(candidate.accuracy) ||
+    typeof candidate.timestamp !== 'number' ||
+    !Number.isFinite(candidate.timestamp)
+  ) {
+    return null;
+  }
+  return {
+    lat: candidate.lat,
+    lng: candidate.lng,
+    accuracy: candidate.accuracy,
+    timestamp: candidate.timestamp,
+  };
 }
 
 export function saveActiveRunSession(snapshot: ActiveRunSessionSnapshot): void {
@@ -76,6 +107,7 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
         Number(parsed.lastHalfKmSplitElapsedSec) || 0
       ),
       splits500m: Array.isArray(parsed.splits500m) ? parsed.splits500m : [],
+      lastKnownPosition: parseSavedPosition(parsed.lastKnownPosition),
       processor: parsed.processor,
     };
   } catch {

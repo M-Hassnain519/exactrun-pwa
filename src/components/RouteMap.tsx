@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Crosshair, MapPin } from 'lucide-react';
+import { Crosshair, MapPin, WifiOff } from 'lucide-react';
 
 interface RouteMapProps {
   route: Array<[number, number]>;
@@ -8,6 +8,69 @@ interface RouteMapProps {
   mode: 'calibration' | 'live' | 'summary';
   className?: string;
 }
+
+interface TileProviderConfig {
+  id: string;
+  label: string;
+  url: string;
+  options: L.TileLayerOptions;
+}
+
+const TRANSPARENT_TILE_DATA_URL =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+const TILE_PROVIDERS: TileProviderConfig[] = [
+  {
+    id: 'osm-cors',
+    label: 'OpenStreetMap',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    options: {
+      subdomains: 'abc',
+      maxZoom: 19,
+      crossOrigin: 'anonymous',
+      errorTileUrl: TRANSPARENT_TILE_DATA_URL,
+      attribution: '&copy; OpenStreetMap',
+    },
+  },
+  {
+    id: 'carto-voyager',
+    label: 'CARTO Voyager',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    options: {
+      subdomains: 'abcd',
+      maxZoom: 19,
+      crossOrigin: 'anonymous',
+      errorTileUrl: TRANSPARENT_TILE_DATA_URL,
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    },
+  },
+  {
+    id: 'osm-fr-hot',
+    label: 'OSM Humanitarian',
+    url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+    options: {
+      subdomains: 'abc',
+      maxZoom: 19,
+      crossOrigin: 'anonymous',
+      errorTileUrl: TRANSPARENT_TILE_DATA_URL,
+      attribution: '&copy; OpenStreetMap France',
+    },
+  },
+  {
+    id: 'osm-direct',
+    label: 'OpenStreetMap Direct',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    options: {
+      subdomains: 'abc',
+      maxZoom: 19,
+      crossOrigin: false,
+      errorTileUrl: TRANSPARENT_TILE_DATA_URL,
+      attribution: '&copy; OpenStreetMap',
+    },
+  },
+];
+
+type TileStatus = 'loading' | 'ready' | 'fallback' | 'offline';
 
 export function RouteMap({
   route,
@@ -17,21 +80,29 @@ export function RouteMap({
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const glowPolylineRef = useRef<L.Polyline | null>(null);
   const startMarkerRef = useRef<L.CircleMarker | null>(null);
   const currentMarkerRef = useRef<L.CircleMarker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [tileStatus, setTileStatus] = useState<TileStatus>(() =>
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'loading'
+  );
   const autoFollowRef = useRef(true);
 
   useEffect(() => {
     autoFollowRef.current = autoFollow;
   }, [autoFollow]);
 
-  // Initialize Leaflet map once
+  // Initialize Leaflet map once with multi-provider CORS/timeout tile resilience
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
+    let disposed = false;
+    let activeProviderIdx = 0;
+    let providerTimeoutId: number | null = null;
 
     const initialCenter: [number, number] = currentPosition
       ? [currentPosition.lat, currentPosition.lng]
@@ -46,11 +117,102 @@ export function RouteMap({
       attributionControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      crossOrigin: 'anonymous',
-      attribution: '&copy; OpenStreetMap',
-    }).addTo(map);
+    const clearProviderTimeout = () => {
+      if (providerTimeoutId !== null) {
+        window.clearTimeout(providerTimeoutId);
+        providerTimeoutId = null;
+      }
+    };
+
+    const attachTileProvider = (providerIndex: number) => {
+      if (disposed) return;
+      clearProviderTimeout();
+
+      if (tileLayerRef.current) {
+        tileLayerRef.current.off();
+        map.removeLayer(tileLayerRef.current);
+        tileLayerRef.current = null;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setTileStatus('offline');
+        return;
+      }
+
+      activeProviderIdx = providerIndex;
+      const provider = TILE_PROVIDERS[providerIndex];
+      if (!provider) {
+        setTileStatus('offline');
+        return;
+      }
+
+      let loadedTiles = 0;
+      let erroredTiles = 0;
+      let switched = false;
+
+      const tryAdvanceProvider = () => {
+        if (disposed || switched) return;
+        switched = true;
+        clearProviderTimeout();
+
+        if (providerIndex + 1 < TILE_PROVIDERS.length) {
+          attachTileProvider(providerIndex + 1);
+        } else {
+          setTileStatus('offline');
+        }
+      };
+
+      const layer = L.tileLayer(provider.url, provider.options);
+
+      layer.on('tileload', () => {
+        if (disposed || switched) return;
+        loadedTiles += 1;
+        clearProviderTimeout();
+        setTileStatus(providerIndex === 0 ? 'ready' : 'fallback');
+      });
+
+      layer.on('tileerror', () => {
+        if (disposed || switched) return;
+        erroredTiles += 1;
+        // Switch swiftly if primary tiles fail before anything renders, or if tiles break later
+        if (
+          (loadedTiles === 0 && erroredTiles >= 2) ||
+          (loadedTiles > 0 && erroredTiles >= 6 && erroredTiles > loadedTiles)
+        ) {
+          tryAdvanceProvider();
+        }
+      });
+
+      // Guard against silent hangs / blocked requests where tileerror doesn't fire promptly
+      providerTimeoutId = window.setTimeout(() => {
+        if (disposed || switched) return;
+        if (loadedTiles === 0) {
+          tryAdvanceProvider();
+        }
+      }, 5000);
+
+      layer.addTo(map);
+      tileLayerRef.current = layer;
+    };
+
+    attachTileProvider(0);
+
+    const handleOnline = () => {
+      if (disposed) return;
+      setTileStatus('loading');
+      attachTileProvider(0);
+    };
+
+    const handleOffline = () => {
+      if (disposed) return;
+      clearProviderTimeout();
+      if (activeProviderIdx >= TILE_PROVIDERS.length || tileStatus !== 'ready') {
+        setTileStatus('offline');
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     map.on('dragstart', () => {
       if (mode === 'live') {
@@ -85,9 +247,17 @@ export function RouteMap({
     resizeObserver.observe(containerRef.current);
 
     return () => {
+      disposed = true;
+      clearProviderTimeout();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       resizeObserver.disconnect();
+      if (tileLayerRef.current) {
+        tileLayerRef.current.off();
+      }
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       polylineRef.current = null;
       glowPolylineRef.current = null;
       startMarkerRef.current = null;
@@ -200,8 +370,21 @@ export function RouteMap({
   const hasSignal = Boolean(currentPosition) || route.length > 0;
 
   return (
-    <div className={`exactrun-map relative z-[1] isolate overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-xs dark:border-slate-800 dark:bg-slate-900 ${className}`}>
+    <div
+      data-no-swipe="true"
+      className={`exactrun-map relative z-[1] isolate overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-xs dark:border-slate-800 dark:bg-slate-900 ${className}`}
+    >
       <div ref={containerRef} className="h-full w-full" />
+
+      {tileStatus === 'offline' && hasSignal && (
+        <div
+          className="pointer-events-none absolute top-3 left-3 z-[420] inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-xs backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-300"
+          role="status"
+        >
+          <WifiOff className="h-3 w-3 shrink-0 text-amber-500" />
+          <span>Map tiles offline · GPS route active</span>
+        </div>
+      )}
 
       {!hasSignal && (
         <div className="pointer-events-none absolute inset-0 z-[400] flex flex-col items-center justify-center bg-slate-50/85 px-6 text-center backdrop-blur-xs dark:bg-slate-950/85">

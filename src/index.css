@@ -23,8 +23,16 @@
   html.dark,
   .dark body,
   .dark #root {
-    background-color: #0b111e;
+    background-color: #080e1a;
     color: #f1f5f9;
+  }
+
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  nav {
+    touch-action: manipulation;
   }
 }
 

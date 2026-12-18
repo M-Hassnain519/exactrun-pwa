@@ -11,6 +11,7 @@ import { ShareCardModal } from './ShareCardModal';
 interface RunSummaryScreenProps {
   run: RunRecord;
   profile: RunnerProfile;
+  currentStreak?: number;
   theme: AppTheme;
   onUpdateTitle: (id: string, title: string) => void;
   onUpdateDistance: (id: string, nextDistanceKm: number) => void;
@@ -21,6 +22,7 @@ interface RunSummaryScreenProps {
 export function RunSummaryScreen({
   run,
   profile,
+  currentStreak = 0,
   theme,
   onUpdateTitle,
   onUpdateDistance,
@@ -91,6 +93,7 @@ export function RunSummaryScreen({
         <ShareCardModal
           run={run}
           calories={displayCalories}
+          currentStreak={currentStreak}
           theme={theme}
           onClose={() => setShowShareModal(false)}
         />
@@ -171,7 +174,7 @@ export function RunSummaryScreen({
           <button
             type="button"
             onClick={() => setShowShareModal(true)}
-            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+            className="flex min-h-[44px] items-center gap-2 rounded-full bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           >
             <Share2 className="h-4 w-4" />
             <span>Share</span>
@@ -181,7 +184,7 @@ export function RunSummaryScreen({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+              className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
             >
               <Trash2 className="h-4 w-4" />
               <span>Delete</span>
@@ -190,7 +193,7 @@ export function RunSummaryScreen({
             <button
               type="button"
               onClick={() => onDeleteRun(run.id)}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 whitespace-nowrap"
+              className="flex min-h-[44px] items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 whitespace-nowrap"
             >
               <span>Confirm Delete</span>
             </button>
@@ -207,7 +210,7 @@ export function RunSummaryScreen({
 
       {/* Four crisp stat cards with inline distance adjustment */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Exact Distance</span>
             {!editingDistance && (
@@ -284,14 +287,14 @@ export function RunSummaryScreen({
           )}
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Duration</div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
             {formatDuration(run.durationSec)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Avg Pace</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -301,7 +304,7 @@ export function RunSummaryScreen({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Calories</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -313,18 +316,18 @@ export function RunSummaryScreen({
       </div>
 
       {/* 500m / 1 km Split Breakdown */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
             {splitMode === '500m' ? '500m Splits' : '1 km Splits'}
           </h2>
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
+          <div className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
             <button
               type="button"
               onClick={() => setSplitMode('500m')}
-              className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 splitMode === '500m'
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
@@ -333,9 +336,9 @@ export function RunSummaryScreen({
             <button
               type="button"
               onClick={() => setSplitMode('1km')}
-              className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 splitMode === '1km'
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >

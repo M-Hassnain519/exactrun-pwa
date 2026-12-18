@@ -22,6 +22,7 @@ interface HistoryScreenProps {
   onSelectRun: (run: RunRecord) => void;
   onDeleteRun: (id: string) => void;
   onGoToTrack: () => void;
+  isActiveTab?: boolean;
 }
 
 export function HistoryScreen({
@@ -37,6 +38,7 @@ export function HistoryScreen({
   onSelectRun,
   onDeleteRun,
   onGoToTrack,
+  isActiveTab = true,
 }: HistoryScreenProps) {
   const [pendingDeleteRun, setPendingDeleteRun] = useState<RunRecord | null>(null);
 
@@ -84,7 +86,7 @@ export function HistoryScreen({
 
       {/* Aggregate KPI strip (zero Best Pace clutter) */}
       <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Distance</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-emerald-700 sm:text-3xl dark:text-emerald-400">
@@ -94,14 +96,14 @@ export function HistoryScreen({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Runs</div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
             {stats.totalRuns}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Longest Run</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -114,21 +116,21 @@ export function HistoryScreen({
 
       {/* Run log list */}
       {runs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white px-6 py-14 text-center shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">No saved runs yet</h2>
           <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-            Record your first run on the Track tab to see your distance, splits, and route map here.
+            Record your first run on the Run tab to see your distance, splits, and route map here.
           </p>
           <button
             type="button"
             onClick={onGoToTrack}
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           >
-            Go to Track
+            Start Running
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:divide-slate-800 dark:border-slate-800/90 dark:bg-[#11192B]">
           {runs.map((run) => {
             const dateStr = new Date(run.dateIso).toLocaleDateString(undefined, {
               month: 'short',
@@ -195,7 +197,7 @@ export function HistoryScreen({
       )}
 
       {/* Centered 300x250 Banner Ad */}
-      <AdsterraBanner300x250 />
+      <AdsterraBanner300x250 enabled={isActiveTab} />
 
       {pendingDeleteRun &&
         (() => {

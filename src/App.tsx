@@ -93,6 +93,7 @@ import {
   clearCachesAndReloadApp,
 } from './utils/versionCheck';
 import AdsterraBanner300x250 from './components/AdsterraBanner300x250';
+import { BottomNav, PrimaryTab } from './components/BottomNav';
 import { BrandLogo } from './components/BrandLogo';
 import { CalibrationScreen } from './components/CalibrationScreen';
 import { CountdownOverlay } from './components/CountdownOverlay';
@@ -105,6 +106,7 @@ import { RanksScreen } from './components/RanksScreen';
 import { RunSummaryScreen } from './components/RunSummaryScreen';
 import { ScreenAwakeNoticeModal } from './components/ScreenAwakeNoticeModal';
 import { SplitBanner } from './components/SplitBanner';
+import { SwipeTabView } from './components/SwipeTabView';
 import { UpdateBanner } from './components/UpdateBanner';
 
 const INTRO_SEEN_KEY = 'exactrun_intro_seen_v1';
@@ -135,14 +137,19 @@ export default function App() {
     restoredSession ? restoredSession.targetKm : 5
   );
   const [signalQuality, setSignalQuality] = useState<SignalQuality>('acquiring');
-  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(() =>
+    restoredSession?.lastKnownPosition ? restoredSession.lastKnownPosition.accuracy : null
+  );
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [isGpsStale, setIsGpsStale] = useState<boolean>(() =>
+    Boolean(restoredSession && !restoredSession.isPaused)
+  );
   const [currentPosition, setCurrentPosition] = useState<{
     lat: number;
     lng: number;
     accuracy: number;
     timestamp: number;
-  } | null>(null);
+  } | null>(() => restoredSession?.lastKnownPosition ?? null);
 
   const [showIntro, setShowIntro] = useState<boolean>(() => {
     try {
@@ -227,6 +234,13 @@ export default function App() {
   const watchIdRef = useRef<number | null>(null);
   const lastGpsEventMsRef = useRef(0);
   const lastForegroundSyncMsRef = useRef(0);
+  const lastDraftSaveMsRef = useRef(0);
+  const currentPositionRef = useRef<{
+    lat: number;
+    lng: number;
+    accuracy: number;
+    timestamp: number;
+  } | null>(restoredSession?.lastKnownPosition ?? null);
 
   const runStartIsoRef = useRef<string>(
     restoredSession ? restoredSession.runStartIso : new Date().toISOString()
@@ -492,9 +506,10 @@ export default function App() {
 
   const persistCurrentRunSnapshot = useCallback(() => {
     if (screenRef.current !== 'live') return;
+    lastDraftSaveMsRef.current = Date.now();
     saveActiveRunSession({
       version: 1,
-      savedAtMs: Date.now(),
+      savedAtMs: lastDraftSaveMsRef.current,
       runStartIso: runStartIsoRef.current,
       targetKm: targetKmRef.current,
       isPaused: isPausedRef.current,
@@ -506,6 +521,7 @@ export default function App() {
       lastRecordedHalfKm: lastRecordedHalfKmRef.current,
       lastHalfKmSplitElapsedSec: lastHalfKmSplitElapsedSecRef.current,
       splits500m: splits500mRef.current,
+      lastKnownPosition: currentPositionRef.current,
       processor: processorRef.current.exportSnapshot(),
     });
   }, []);
@@ -532,17 +548,33 @@ export default function App() {
 
   const handleIncomingReading = useCallback(
     (reading: GpsReading) => {
-      lastGpsEventMsRef.current = Date.now();
+      const nowMs = Date.now();
+      // Reject stale OS-cached fixes replayed immediately after screen unlock or tab wake
+      if (
+        Number.isFinite(reading.timestamp) &&
+        reading.timestamp > 1_000_000_000_000 &&
+        nowMs - reading.timestamp > 20_000
+      ) {
+        if (screenRef.current === 'live' && !isPausedRef.current) {
+          setIsGpsStale(true);
+        }
+        return;
+      }
+
+      lastGpsEventMsRef.current = nowMs;
+      setIsGpsStale(false);
       const quality = classifySignalQuality(reading.accuracy);
       setSignalQuality(quality);
       setAccuracyMeters(reading.accuracy);
       setGpsError(null);
-      setCurrentPosition({
+      const nextPosition = {
         lat: reading.lat,
         lng: reading.lng,
         accuracy: reading.accuracy,
         timestamp: reading.timestamp,
-      });
+      };
+      currentPositionRef.current = nextPosition;
+      setCurrentPosition(nextPosition);
 
       if (screenRef.current !== 'live' || isPausedRef.current) {
         return;
@@ -662,6 +694,8 @@ export default function App() {
         lastReadingDistanceMetersRef.current = newDistMeters;
         lastReadingElapsedSecRef.current = nowElapsedSec;
         persistCurrentRunSnapshot();
+      } else if (nowMs - lastDraftSaveMsRef.current >= 3000) {
+        persistCurrentRunSnapshot();
       }
     },
     [getCurrentElapsedSec, persistCurrentRunSnapshot, showSplitNotification]
@@ -780,8 +814,11 @@ export default function App() {
       }
     );
 
-    // If watchPosition stalled for > 5 seconds while backgrounded, restart it cleanly
-    if (now - lastGpsEventMsRef.current > 5000) {
+    // If watchPosition stalled for > 4 seconds while backgrounded or locked, restart it cleanly
+    if (now - lastGpsEventMsRef.current > 4000) {
+      if (screenRef.current === 'live' && !isPausedRef.current && lastGpsEventMsRef.current > 0) {
+        setIsGpsStale(true);
+      }
       startGpsWatch();
     }
   }, [handleIncomingReading, startGpsWatch]);
@@ -854,20 +891,27 @@ export default function App() {
 
   // Wall-clock elapsed timer, live GPS stall watchdog, and periodic active session backup
   useEffect(() => {
-    if (screen !== 'live') return;
+    if (screen !== 'live') {
+      setIsGpsStale(false);
+      return;
+    }
     const timer = window.setInterval(() => {
       setElapsedSec(getCurrentElapsedSec());
     }, 250);
     const snapshotTimer = window.setInterval(() => {
       persistCurrentRunSnapshot();
-    }, 5000);
+    }, 3000);
     const gpsWatchdogTimer = window.setInterval(() => {
-      if (isPausedRef.current) return;
+      if (isPausedRef.current) {
+        setIsGpsStale(false);
+        return;
+      }
       const sinceLastGpsMs = Date.now() - lastGpsEventMsRef.current;
-      if (lastGpsEventMsRef.current > 0 && sinceLastGpsMs > 12_000) {
+      if (lastGpsEventMsRef.current > 0 && sinceLastGpsMs > 9_000) {
+        setIsGpsStale(true);
         refreshGpsOnForeground();
       }
-    }, 8000);
+    }, 4000);
     return () => {
       window.clearInterval(timer);
       window.clearInterval(snapshotTimer);
@@ -889,6 +933,12 @@ export default function App() {
       refreshGpsOnForeground();
     };
 
+    const handleDraftSaveOnly = () => {
+      if (screenRef.current === 'live') {
+        persistCurrentRunSnapshot();
+      }
+    };
+
     const handleBackgroundPause = () => {
       if (screenRef.current === 'live') {
         persistCurrentRunSnapshot();
@@ -906,13 +956,21 @@ export default function App() {
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('freeze', handleBackgroundPause);
+    document.addEventListener('resume', handleForegroundRestore);
     window.addEventListener('pagehide', handleBackgroundPause);
+    window.addEventListener('beforeunload', handleDraftSaveOnly);
+    window.addEventListener('blur', handleDraftSaveOnly);
     window.addEventListener('pageshow', handleForegroundRestore);
     window.addEventListener('focus', handleForegroundRestore);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('freeze', handleBackgroundPause);
+      document.removeEventListener('resume', handleForegroundRestore);
       window.removeEventListener('pagehide', handleBackgroundPause);
+      window.removeEventListener('beforeunload', handleDraftSaveOnly);
+      window.removeEventListener('blur', handleDraftSaveOnly);
       window.removeEventListener('pageshow', handleForegroundRestore);
       window.removeEventListener('focus', handleForegroundRestore);
     };
@@ -936,6 +994,7 @@ export default function App() {
 
     setIsPaused(false);
     isPausedRef.current = false;
+    setIsGpsStale(false);
 
     setDistanceMeters(0);
     setElapsedSec(0);
@@ -945,8 +1004,12 @@ export default function App() {
     setSplits500m([]);
     setActiveSplitBanner(null);
 
-    // Seed origin if live GPS already locked using reading's own timestamp
-    if (currentPosition && currentPosition.accuracy <= 15) {
+    // Seed origin if live GPS already locked using a fresh reading
+    if (
+      currentPosition &&
+      currentPosition.accuracy <= 15 &&
+      Date.now() - currentPosition.timestamp <= 20_000
+    ) {
       const seedRes = processorRef.current.processReading(
         currentPosition.lat,
         currentPosition.lng,
@@ -1490,9 +1553,26 @@ export default function App() {
 
   const aggregateStats = useMemo(() => computeAggregateStats(runs), [runs]);
   const avgPaceLive = liveAvgPaceSecPerKm;
+  const liveCalories = useMemo(
+    () =>
+      calculateRunCalories(
+        Math.max(0, distanceMeters / 1000),
+        Math.max(0, Math.round(elapsedSec)),
+        profile
+      ),
+    [distanceMeters, elapsedSec, profile]
+  );
+  const activePrimaryTab: PrimaryTab =
+    screen === 'history' || screen === 'summary'
+      ? 'history'
+      : screen === 'ranks'
+      ? 'ranks'
+      : screen === 'profile'
+      ? 'profile'
+      : 'calibration';
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] text-slate-900 dark:bg-[#0B111E] dark:text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] text-slate-900 dark:bg-[#080E1A] dark:text-slate-100">
       {showIntro && (
         <IntroWalkthrough theme={theme} onDismiss={handleDismissIntro} />
       )}
@@ -1520,9 +1600,9 @@ export default function App() {
         onDismiss={() => setActiveSplitBanner(null)}
       />
 
-      {/* Clean Top Bar: Wordmark + 4 primary sections (Track / History / Ranks / Profile) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-[#0B111E]/90">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:gap-4 sm:px-6 sm:py-3.5">
+      {/* Compact Top App Bar (Primary navigation lives in the fixed bottom bar) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/90 backdrop-blur-md dark:border-slate-800/90 dark:bg-[#080E1A]/90">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 sm:py-3">
           <button
             type="button"
             onClick={() => {
@@ -1534,57 +1614,7 @@ export default function App() {
             <BrandLogo theme={theme} size="md" />
           </button>
 
-          {screen !== 'live' ? (
-            <nav
-              aria-label="Primary"
-              className="flex items-center gap-3 text-xs font-semibold sm:gap-7 sm:text-sm"
-            >
-              <button
-                type="button"
-                onClick={() => setScreen('calibration')}
-                className={`min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-                  screen === 'calibration'
-                    ? 'text-emerald-700 underline decoration-emerald-600 underline-offset-8 dark:text-emerald-400 dark:decoration-emerald-400'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                Track
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreen('history')}
-                className={`min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-                  screen === 'history' || screen === 'summary'
-                    ? 'text-emerald-700 underline decoration-emerald-600 underline-offset-8 dark:text-emerald-400 dark:decoration-emerald-400'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                History
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreen('ranks')}
-                className={`min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-                  screen === 'ranks'
-                    ? 'text-emerald-700 underline decoration-emerald-600 underline-offset-8 dark:text-emerald-400 dark:decoration-emerald-400'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                Ranks
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreen('profile')}
-                className={`min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-                  screen === 'profile'
-                    ? 'text-emerald-700 underline decoration-emerald-600 underline-offset-8 dark:text-emerald-400 dark:decoration-emerald-400'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                Profile
-              </button>
-            </nav>
-          ) : (
+          {screen === 'live' ? (
             <div className="flex items-center gap-3">
               <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap sm:text-sm dark:text-emerald-400">
                 Live Session
@@ -1592,16 +1622,30 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleTogglePause}
-                className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-200 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className="min-h-[40px] rounded-full border border-slate-200 bg-slate-100 px-4 py-1.5 text-xs font-bold text-slate-900 transition-colors hover:bg-slate-200 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 {isPaused ? 'Resume' : 'Pause'}
               </button>
             </div>
-          )}
+          ) : screen === 'summary' ? (
+            <button
+              type="button"
+              onClick={() => setScreen('history')}
+              className="min-h-[38px] rounded-full border border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              All Runs
+            </button>
+          ) : null}
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        className={`mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-7 ${
+          screen === 'live'
+            ? 'pb-8'
+            : 'pb-[calc(6.25rem+env(safe-area-inset-bottom))]'
+        }`}
+      >
         {screen !== 'live' && availableUpdate && (
           <UpdateBanner
             updateInfo={availableUpdate}
@@ -1610,31 +1654,17 @@ export default function App() {
           />
         )}
         {screen !== 'live' && <PWAInstallPrompt />}
-        {screen === 'calibration' && (
-          <CalibrationScreen
-            signalQuality={signalQuality}
-            accuracyMeters={accuracyMeters}
-            currentPosition={currentPosition}
-            targetKm={targetKm}
-            onSelectTargetKm={setTargetKm}
-            countdownSec={countdownSec}
-            onSelectCountdownSec={handleSelectCountdownSec}
-            voiceAlertsEnabled={voiceAlertsEnabled}
-            onToggleVoiceAlerts={handleToggleVoiceAlerts}
-            onStartRun={handleRequestStartRun}
-            onRetryGps={requestInitialOrRetryGps}
-            gpsError={gpsError}
-          />
-        )}
 
-        {screen === 'live' && (
+        {screen === 'live' ? (
           <LiveRunScreen
             distanceMeters={distanceMeters}
             elapsedSec={elapsedSec}
             avgPaceSecPerKm={avgPaceLive}
+            liveCalories={liveCalories}
             targetKm={targetKm}
             signalQuality={signalQuality}
             accuracyMeters={accuracyMeters}
+            isGpsStale={isGpsStale}
             wakeLockActive={wakeLockActive}
             voiceAlertsEnabled={voiceAlertsEnabled}
             isPaused={isPaused}
@@ -1646,70 +1676,106 @@ export default function App() {
             onTogglePause={handleTogglePause}
             onFinishRun={() => void handleFinishRun()}
           />
-        )}
-
-        {screen === 'summary' && selectedRun && (
-          <RunSummaryScreen
-            run={selectedRun}
-            profile={profile}
-            theme={theme}
-            onUpdateTitle={handleUpdateTitle}
-            onUpdateDistance={handleUpdateDistance}
-            onDeleteRun={handleDeleteRun}
-            onViewHistory={() => setScreen('history')}
-          />
-        )}
-
-        {screen === 'history' && (
-          <HistoryScreen
-            runs={runs}
-            stats={aggregateStats}
-            profile={profile}
-            authReady={authReady}
-            user={user}
-            isSyncing={isSyncing}
-            authError={authError}
-            onSignIn={() => void handleSignIn()}
-            onSignOut={() => void handleSignOut()}
-            onSelectRun={(run) => {
-              setSelectedRun(run);
-              setScreen('summary');
+        ) : screen === 'summary' && selectedRun ? (
+          <>
+            <RunSummaryScreen
+              run={selectedRun}
+              profile={profile}
+              currentStreak={gamification.currentStreak}
+              theme={theme}
+              onUpdateTitle={handleUpdateTitle}
+              onUpdateDistance={handleUpdateDistance}
+              onDeleteRun={handleDeleteRun}
+              onViewHistory={() => setScreen('history')}
+            />
+            <AdsterraBanner300x250 />
+          </>
+        ) : (
+          <SwipeTabView
+            activeTab={activePrimaryTab}
+            onChangeTab={(tab) => setScreen(tab)}
+            renderTab={(tab, isActive) => {
+              if (tab === 'calibration') {
+                return (
+                  <CalibrationScreen
+                    signalQuality={signalQuality}
+                    accuracyMeters={accuracyMeters}
+                    currentPosition={currentPosition}
+                    targetKm={targetKm}
+                    onSelectTargetKm={setTargetKm}
+                    countdownSec={countdownSec}
+                    onSelectCountdownSec={handleSelectCountdownSec}
+                    voiceAlertsEnabled={voiceAlertsEnabled}
+                    onToggleVoiceAlerts={handleToggleVoiceAlerts}
+                    onStartRun={handleRequestStartRun}
+                    onRetryGps={requestInitialOrRetryGps}
+                    gpsError={gpsError}
+                  />
+                );
+              }
+              if (tab === 'history') {
+                return (
+                  <HistoryScreen
+                    runs={runs}
+                    stats={aggregateStats}
+                    profile={profile}
+                    authReady={authReady}
+                    user={user}
+                    isSyncing={isSyncing}
+                    authError={authError}
+                    onSignIn={() => void handleSignIn()}
+                    onSignOut={() => void handleSignOut()}
+                    onSelectRun={(run) => {
+                      setSelectedRun(run);
+                      setScreen('summary');
+                    }}
+                    onDeleteRun={handleDeleteRun}
+                    onGoToTrack={() => setScreen('calibration')}
+                    isActiveTab={isActive}
+                  />
+                );
+              }
+              if (tab === 'ranks') {
+                return (
+                  <>
+                    <RanksScreen
+                      gamification={gamification}
+                      user={user}
+                      onGoToTrack={() => setScreen('calibration')}
+                    />
+                    <AdsterraBanner300x250 enabled={isActive} />
+                  </>
+                );
+              }
+              return (
+                <ProfileScreen
+                  profile={profile}
+                  onSaveProfile={handleSaveProfile}
+                  gamification={gamification}
+                  onRewardedAdClaimed={handleRewardedAdClaimed}
+                  theme={theme}
+                  onChangeTheme={handleChangeTheme}
+                  authReady={authReady}
+                  user={user}
+                  isSyncing={isSyncing}
+                  authError={authError}
+                  onSignIn={() => void handleSignIn()}
+                  onSignOut={() => void handleSignOut()}
+                  onOpenDemo={() => setShowIntro(true)}
+                  isActiveTab={isActive}
+                />
+              );
             }}
-            onDeleteRun={handleDeleteRun}
-            onGoToTrack={() => setScreen('calibration')}
           />
-        )}
-
-        {screen === 'ranks' && (
-          <RanksScreen
-            gamification={gamification}
-            user={user}
-            onGoToTrack={() => setScreen('calibration')}
-          />
-        )}
-
-        {screen === 'profile' && (
-          <ProfileScreen
-            profile={profile}
-            onSaveProfile={handleSaveProfile}
-            gamification={gamification}
-            onRewardedAdClaimed={handleRewardedAdClaimed}
-            theme={theme}
-            onChangeTheme={handleChangeTheme}
-            authReady={authReady}
-            user={user}
-            isSyncing={isSyncing}
-            authError={authError}
-            onSignIn={() => void handleSignIn()}
-            onSignOut={() => void handleSignOut()}
-            onOpenDemo={() => setShowIntro(true)}
-          />
-        )}
-
-        {(screen === 'ranks' || screen === 'summary') && (
-          <AdsterraBanner300x250 />
         )}
       </main>
+
+      {screen !== 'live' && (
+        <BottomNav
+          activeTab={activePrimaryTab}
+          onSelectTab={(tab) => setScreen(tab)}
+        />
+      )}
     </div>
   );
 }

@@ -63,7 +63,7 @@ export function CalibrationScreen({
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
         {/* Left column: Clean controls & single START RUN CTA */}
-        <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_12px_32px_-16px_rgba(16,185,129,0.2)]">
           <div className="space-y-5">
             <div>
               <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance] dark:text-white">
@@ -131,9 +131,9 @@ export function CalibrationScreen({
                       key={opt.label}
                       type="button"
                       onClick={() => onSelectTargetKm(opt.value)}
-                      className={`min-h-[44px] rounded-xl border px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                      className={`min-h-[44px] rounded-full border px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-600 ${
                         selected
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
                           : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -150,7 +150,7 @@ export function CalibrationScreen({
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                   Start Countdown
                 </span>
-                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+                <div className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-800 dark:bg-slate-950">
                   {COUNTDOWN_OPTIONS.map((opt) => {
                     const selected = countdownSec === opt.value;
                     return (
@@ -158,9 +158,9 @@ export function CalibrationScreen({
                         key={opt.label}
                         type="button"
                         onClick={() => onSelectCountdownSec(opt.value)}
-                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`min-h-[34px] rounded-full px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
                           selected
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
                             : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                         }`}
                       >
@@ -179,7 +179,7 @@ export function CalibrationScreen({
                   type="button"
                   onClick={onToggleVoiceAlerts}
                   aria-pressed={voiceAlertsEnabled}
-                  className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                  className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-600 ${
                     voiceAlertsEnabled
                       ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300'
                       : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
@@ -206,9 +206,9 @@ export function CalibrationScreen({
             <button
               type="button"
               onClick={onStartRun}
-              className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+              className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-full bg-emerald-600 px-6 py-3.5 text-base font-bold text-white shadow-[0_8px_22px_-6px_rgba(5,150,105,0.5)] transition-all hover:bg-emerald-700 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:bg-emerald-500 dark:text-slate-950 dark:shadow-[0_10px_28px_-6px_rgba(16,185,129,0.5)] dark:hover:bg-emerald-400"
             >
-              <Play className="h-5 w-5 fill-white" />
+              <Play className="h-5 w-5 fill-current" />
               <span>
                 {isGpsLocked ? 'START RUN' : 'START RUN (GPS Acquiring)'}
               </span>
@@ -227,7 +227,7 @@ export function CalibrationScreen({
 
           {/* Concise 3-Step Quick Guide */}
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-slate-200/90 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800/90 dark:bg-[#11192B]">
               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
                 <MapPin className="h-4 w-4 shrink-0" />
                 <span className="text-xs font-bold">1. Lock GPS</span>
@@ -237,7 +237,7 @@ export function CalibrationScreen({
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-slate-200/90 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800/90 dark:bg-[#11192B]">
               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
                 <Timer className="h-4 w-4 shrink-0" />
                 <span className="text-xs font-bold">2. Run</span>
@@ -247,7 +247,7 @@ export function CalibrationScreen({
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-slate-200/90 bg-white px-3 py-3 shadow-2xs sm:px-4 dark:border-slate-800/90 dark:bg-[#11192B]">
               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
                 <Share2 className="h-4 w-4 shrink-0" />
                 <span className="text-xs font-bold">3. Track &amp; Share</span>
