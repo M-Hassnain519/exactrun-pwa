@@ -5,8 +5,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Download,
-  HardDrive,
   Pencil,
   Share2,
   Trash2,
@@ -16,12 +14,6 @@ import { PersonalBestKind, RunnerProfile, RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 import { getPersonalBestLabel } from '../utils/personalBests';
 import { calculateRunCalories } from '../utils/profile';
-import {
-  buildRunGpx,
-  buildRunsJsonExport,
-  downloadTextFile,
-  sanitizeFilenameSlug,
-} from '../utils/runExport';
 import { formatHalfKmMarkLabel, getRunHalfKmSplits } from '../utils/splits';
 import { AppTheme } from '../utils/theme';
 import { RouteMap } from './RouteMap';
@@ -110,30 +102,7 @@ export function RunSummaryScreen({
     setEditingDistance(false);
   };
 
-  const handleExportGpx = () => {
-    const gpx = buildRunGpx(run);
-    const datePart = run.dateIso.slice(0, 10);
-    downloadTextFile(
-      `${sanitizeFilenameSlug(run.title)}-${datePart}.gpx`,
-      gpx,
-      'application/gpx+xml'
-    );
-  };
-
-  const handleExportJson = () => {
-    const json = buildRunsJsonExport([run]);
-    const datePart = run.dateIso.slice(0, 10);
-    downloadTextFile(
-      `${sanitizeFilenameSlug(run.title)}-${datePart}.json`,
-      json,
-      'application/json'
-    );
-  };
-
   const movingSec = run.movingDurationSec ?? run.durationSec;
-  const hasSeparateElapsed =
-    typeof run.totalElapsedSec === 'number' &&
-    run.totalElapsedSec - movingSec >= 2;
 
   return (
     <div className="space-y-6">
@@ -219,22 +188,23 @@ export function RunSummaryScreen({
                 </span>
               </>
             )}
-            <span aria-hidden="true">·</span>
-            {isSignedIn && run.syncStatus === 'pending' ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                <Clock className="h-3 w-3" />
-                <span>Pending Sync</span>
-              </span>
-            ) : isSignedIn && run.syncStatus === 'synced' ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
-                <span>Synced</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                <HardDrive className="h-3 w-3" />
-                <span>Local Only</span>
-              </span>
+            {isSignedIn && run.syncStatus === 'pending' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                  <Clock className="h-3 w-3" />
+                  <span>Pending Sync</span>
+                </span>
+              </>
+            )}
+            {isSignedIn && run.syncStatus === 'synced' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>Synced</span>
+                </span>
+              </>
             )}
           </div>
 
@@ -256,24 +226,6 @@ export function RunSummaryScreen({
           >
             <Share2 className="h-4 w-4" />
             <span>Share</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportGpx}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>GPX</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>JSON</span>
           </button>
 
           {!confirmDelete ? (
@@ -308,7 +260,7 @@ export function RunSummaryScreen({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Exact Distance</span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Distance</span>
             {!editingDistance && (
               <button
                 type="button"
@@ -384,17 +336,10 @@ export function RunSummaryScreen({
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {hasSeparateElapsed ? 'Moving Time' : 'Duration'}
-          </div>
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Time</div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
             {formatDuration(movingSec)}
           </div>
-          {hasSeparateElapsed && typeof run.totalElapsedSec === 'number' && (
-            <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-              Total elapsed {formatDuration(run.totalElapsedSec)}
-            </p>
-          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
@@ -477,12 +422,9 @@ export function RunSummaryScreen({
                   className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="text-xs">
                       <span className="font-semibold text-slate-800 tabular-nums dark:text-slate-100">
                         {splitLabel}
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        Total {formatDuration(split.cumulativeDurationSec)}
                       </span>
                     </div>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">

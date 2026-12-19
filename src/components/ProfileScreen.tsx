@@ -2,15 +2,26 @@ import { useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Check,
+  ChevronRight,
   FileText,
   Flame,
   Moon,
   PlayCircle,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
 } from 'lucide-react';
-import { GamificationState, RunnerGender, RunnerProfile } from '../types/run';
+import {
+  GamificationState,
+  RunnerGender,
+  RunnerProfile,
+} from '../types/run';
 import { RewardedAdCompletionResult } from '../utils/adService';
+import {
+  CountdownDuration,
+  SplitAlertCueMode,
+  SplitAlertInterval,
+} from '../utils/feedback';
 import { PersonalBestSummary } from '../utils/personalBests';
 import {
   calculateBMI,
@@ -24,6 +35,7 @@ import { CloudSyncStrip } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
+import { RunSettingsModal } from './RunSettingsModal';
 
 interface ProfileScreenProps {
   profile: RunnerProfile;
@@ -37,6 +49,16 @@ interface ProfileScreenProps {
   onRewardedAdClaimed: (result: RewardedAdCompletionResult) => void;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
+  countdownSec: CountdownDuration;
+  onSelectCountdownSec: (sec: CountdownDuration) => void;
+  autoPauseEnabled: boolean;
+  onToggleAutoPause: () => void;
+  voiceAlertsEnabled: boolean;
+  onToggleVoiceAlerts: () => void;
+  splitAlertInterval: SplitAlertInterval;
+  onSelectSplitAlertInterval: (interval: SplitAlertInterval) => void;
+  splitAlertCueMode: SplitAlertCueMode;
+  onSelectSplitAlertCueMode: (mode: SplitAlertCueMode) => void;
   authReady: boolean;
   user: User | null;
   isSyncing: boolean;
@@ -66,6 +88,16 @@ export function ProfileScreen({
   onRewardedAdClaimed,
   theme,
   onChangeTheme,
+  countdownSec,
+  onSelectCountdownSec,
+  autoPauseEnabled,
+  onToggleAutoPause,
+  voiceAlertsEnabled,
+  onToggleVoiceAlerts,
+  splitAlertInterval,
+  onSelectSplitAlertInterval,
+  splitAlertCueMode,
+  onSelectSplitAlertCueMode,
   authReady,
   user,
   isSyncing,
@@ -93,7 +125,22 @@ export function ProfileScreen({
   const [gender, setGender] = useState<RunnerGender>(profile.gender);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPrivacyTerms, setShowPrivacyTerms] = useState(false);
+  const [showRunSettings, setShowRunSettings] = useState(false);
   const [isRewardModalOpen, setIsRewardModalOpen] = useState(false);
+
+  const cueLabel =
+    splitAlertCueMode === 'voice'
+      ? 'Voice'
+      : splitAlertCueMode === 'beep_vibrate'
+      ? 'Beep + Vibrate'
+      : 'Vibrate';
+  const runSettingsSummary = [
+    countdownSec === 0 ? 'No countdown' : `${countdownSec}s countdown`,
+    autoPauseEnabled ? 'Auto-Pause On' : 'Auto-Pause Off',
+    voiceAlertsEnabled
+      ? `${splitAlertInterval === '500m' ? '500m' : '1 km'} ${cueLabel}`
+      : 'Alerts Off',
+  ].join(' · ');
 
   const liveWeight = Math.min(
     350,
@@ -218,6 +265,31 @@ export function ProfileScreen({
           </button>
         </div>
       </div>
+
+      {/* Run Settings Launcher */}
+      <button
+        type="button"
+        onClick={() => setShowRunSettings(true)}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 text-left shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:px-5 dark:border-slate-800/90 dark:bg-[#11192B] dark:hover:bg-slate-800/60"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+            <SlidersHorizontal className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">
+              Run Settings
+            </div>
+            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+              {runSettingsSummary}
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+          <span>Edit</span>
+          <ChevronRight className="h-4 w-4" />
+        </span>
+      </button>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         <form
@@ -515,6 +587,22 @@ export function ProfileScreen({
           <span>Privacy Policy &amp; Terms</span>
         </button>
       </footer>
+
+      {showRunSettings && (
+        <RunSettingsModal
+          countdownSec={countdownSec}
+          onSelectCountdownSec={onSelectCountdownSec}
+          autoPauseEnabled={autoPauseEnabled}
+          onToggleAutoPause={onToggleAutoPause}
+          voiceAlertsEnabled={voiceAlertsEnabled}
+          onToggleVoiceAlerts={onToggleVoiceAlerts}
+          splitAlertInterval={splitAlertInterval}
+          onSelectSplitAlertInterval={onSelectSplitAlertInterval}
+          splitAlertCueMode={splitAlertCueMode}
+          onSelectSplitAlertCueMode={onSelectSplitAlertCueMode}
+          onClose={() => setShowRunSettings(false)}
+        />
+      )}
 
       {showPrivacyTerms && (
         <PrivacyTermsModal onClose={() => setShowPrivacyTerms(false)} />

@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
 import {
@@ -6,10 +6,8 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Download,
   HardDrive,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { PersonalBestKind, RunnerProfile, RunRecord } from '../types/run';
@@ -19,15 +17,6 @@ import {
   PersonalBestSummary,
 } from '../utils/personalBests';
 import { calculateRunCalories } from '../utils/profile';
-import {
-  buildFullHistoryGpx,
-  buildRunGpx,
-  buildRunsJsonExport,
-  downloadTextFile,
-  mergeImportedRuns,
-  parseAndValidateImportedRunsJson,
-  sanitizeFilenameSlug,
-} from '../utils/runExport';
 import { AggregateStats } from '../utils/storage';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip } from './CloudSyncStrip';
@@ -47,7 +36,6 @@ interface HistoryScreenProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
-  onImportRuns: (mergedRuns: RunRecord[], changedIds: string[]) => void;
   onSelectRun: (run: RunRecord) => void;
   onDeleteRun: (id: string) => void;
   onGoToTrack: () => void;
@@ -68,18 +56,12 @@ export function HistoryScreen({
   onSignIn,
   onSignOut,
   onSyncNow,
-  onImportRuns,
   onSelectRun,
   onDeleteRun,
   onGoToTrack,
   isActiveTab = true,
 }: HistoryScreenProps) {
   const [pendingDeleteRun, setPendingDeleteRun] = useState<RunRecord | null>(null);
-  const [backupNotice, setBackupNotice] = useState<{
-    kind: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!pendingDeleteRun) return;
@@ -101,98 +83,6 @@ export function HistoryScreen({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [pendingDeleteRun]);
-
-  const handleExportAllGpx = () => {
-    if (runs.length === 0) return;
-    const gpx = buildFullHistoryGpx(runs);
-    const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`exactrun-history-${stamp}.gpx`, gpx, 'application/gpx+xml');
-    setBackupNotice({
-      kind: 'success',
-      text: `Exported ${runs.length} run${runs.length === 1 ? '' : 's'} as GPX.`,
-    });
-  };
-
-  const handleExportAllJson = () => {
-    if (runs.length === 0) return;
-    const json = buildRunsJsonExport(runs);
-    const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`exactrun-backup-${stamp}.json`, json, 'application/json');
-    setBackupNotice({
-      kind: 'success',
-      text: `Exported ${runs.length} run${runs.length === 1 ? '' : 's'} as JSON backup.`,
-    });
-  };
-
-  const handleExportSingleGpx = (run: RunRecord) => {
-    const gpx = buildRunGpx(run);
-    const datePart = run.dateIso.slice(0, 10);
-    downloadTextFile(
-      `${sanitizeFilenameSlug(run.title)}-${datePart}.gpx`,
-      gpx,
-      'application/gpx+xml'
-    );
-  };
-
-  const handleExportSingleJson = (run: RunRecord) => {
-    const json = buildRunsJsonExport([run]);
-    const datePart = run.dateIso.slice(0, 10);
-    downloadTextFile(
-      `${sanitizeFilenameSlug(run.title)}-${datePart}.json`,
-      json,
-      'application/json'
-    );
-  };
-
-  const handleImportFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const parsed = parseAndValidateImportedRunsJson(text);
-      if (parsed.error || parsed.validRuns.length === 0) {
-        setBackupNotice({
-          kind: 'error',
-          text: parsed.error || 'Could not import JSON backup.',
-        });
-        return;
-      }
-
-      const defaultStatus = user ? 'pending' : 'local';
-      const existingIds = new Set(runs.map((r) => r.id));
-      const merged = mergeImportedRuns(runs, parsed.validRuns, defaultStatus);
-      const changedIds = merged.mergedRuns
-        .filter((r) => {
-          if (!existingIds.has(r.id)) return true;
-          const prev = runs.find((old) => old.id === r.id);
-          return prev && prev.updatedAtIso !== r.updatedAtIso;
-        })
-        .map((r) => r.id);
-
-      onImportRuns(merged.mergedRuns, changedIds);
-
-      const parts: string[] = [];
-      if (merged.addedCount > 0) parts.push(`${merged.addedCount} added`);
-      if (merged.updatedCount > 0) parts.push(`${merged.updatedCount} updated`);
-      if (merged.skippedDuplicates > 0) parts.push(`${merged.skippedDuplicates} duplicates skipped`);
-      if (parsed.skippedCount > 0) parts.push(`${parsed.skippedCount} invalid ignored`);
-
-      setBackupNotice({
-        kind: 'success',
-        text: `Import complete: ${parts.join(', ') || 'No new runs'}.`,
-      });
-    };
-    reader.onerror = () => {
-      setBackupNotice({
-        kind: 'error',
-        text: 'Failed to read selected backup file.',
-      });
-    };
-    reader.readAsText(file);
-  };
 
   const renderRunSyncBadge = (run: RunRecord) => {
     if (user && run.syncStatus === 'pending') {
@@ -226,7 +116,7 @@ export function HistoryScreen({
           Run History
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Saved sessions, splits, route maps, and portable GPX / JSON backups.
+          Saved sessions, splits, route maps, and synced runs.
         </p>
       </div>
 
@@ -275,76 +165,12 @@ export function HistoryScreen({
       {/* Personal Best Badges */}
       <PersonalBestsSection summary={personalBests} compact />
 
-      {/* GPX / JSON Backup & Restore Controls */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              Export &amp; Restore Backup
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Portable GPX tracks and full JSON backups with duplicate-ID protection.
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportAllGpx}
-              disabled={runs.length === 0}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export GPX</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportAllJson}
-              disabled={runs.length === 0}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 whitespace-nowrap dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Import JSON</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportFileChange}
-              className="hidden"
-              aria-label="Import ExactRun JSON backup file"
-            />
-          </div>
-        </div>
-
-        {backupNotice && (
-          <p
-            role="status"
-            className={`mt-2 text-xs font-medium ${
-              backupNotice.kind === 'error'
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-emerald-700 dark:text-emerald-400'
-            }`}
-          >
-            {backupNotice.text}
-          </p>
-        )}
-      </div>
-
       {/* Run log list */}
       {runs.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white px-6 py-14 text-center shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">No saved runs yet</h2>
           <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-            Record your first run on the Run tab or import a JSON backup above.
+            Record your first run on the Run tab to see it saved here.
           </p>
           <button
             type="button"
@@ -370,7 +196,7 @@ export function HistoryScreen({
             return (
               <div
                 key={run.id}
-                className="flex flex-col gap-2 px-4 py-4 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 dark:hover:bg-slate-800/60"
+                className="flex items-center gap-2 px-4 py-4 transition-colors hover:bg-slate-50 sm:gap-3 sm:px-5 dark:hover:bg-slate-800/60"
               >
                 <button
                   type="button"
@@ -425,32 +251,14 @@ export function HistoryScreen({
                   </div>
                 </button>
 
-                <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-slate-100 pt-2 sm:border-t-0 sm:pt-0 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => handleExportSingleGpx(run)}
-                    className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                    aria-label={`Export ${run.title} as GPX`}
-                  >
-                    GPX
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportSingleJson(run)}
-                    className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                    aria-label={`Export ${run.title} as JSON`}
-                  >
-                    JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteRun(run)}
-                    className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-500 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                    aria-label={`Delete ${run.title}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteRun(run)}
+                  className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-500 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                  aria-label={`Delete ${run.title}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
             );
           })}

@@ -102,7 +102,6 @@ import {
   loadRunHistory,
   recoverRunsFromIndexedDBIfNeeded,
   removeSyncOp,
-  replaceRunHistory,
   saveRunRecord,
   updateRunMetrics,
   updateRunsSyncStatus,
@@ -2005,30 +2004,6 @@ export default function App() {
     });
   }, []);
 
-  const handleImportRuns = useCallback(
-    (mergedRuns: RunRecord[], changedIds: string[]) => {
-      const saved = replaceRunHistory(mergedRuns);
-      setRuns(saved);
-      const { state: nextGamification } = reconcileGamificationFromRuns(saved);
-      setGamification(nextGamification);
-
-      const activeUser = userRef.current;
-      if (activeUser && changedIds.length > 0) {
-        for (const runId of changedIds) {
-          enqueueSyncOp({
-            id: `upsert_${runId}_${Date.now()}`,
-            type: 'upsertRun',
-            runId,
-            createdAtMs: Date.now(),
-          });
-        }
-        setPendingSyncCount(loadPendingSyncOps().length);
-        void performCloudSyncForUser(activeUser);
-      }
-    },
-    [performCloudSyncForUser]
-  );
-
   const handleSaveProfile = (nextProfile: RunnerProfile) => {
     const saved = saveRunnerProfile(nextProfile);
     setProfile(saved);
@@ -2448,16 +2423,6 @@ export default function App() {
                     currentPosition={currentPosition}
                     goalConfig={goalConfig}
                     onSelectGoalConfig={handleSelectGoalConfig}
-                    countdownSec={countdownSec}
-                    onSelectCountdownSec={handleSelectCountdownSec}
-                    autoPauseEnabled={autoPauseEnabled}
-                    onToggleAutoPause={handleToggleAutoPauseEnabled}
-                    voiceAlertsEnabled={voiceAlertsEnabled}
-                    onToggleVoiceAlerts={handleToggleVoiceAlerts}
-                    splitAlertInterval={splitAlertInterval}
-                    onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
-                    splitAlertCueMode={splitAlertCueMode}
-                    onSelectSplitAlertCueMode={handleSelectSplitAlertCueMode}
                     currentStreak={gamification.currentStreak}
                     todayQualifiedStreak={gamification.todayQualifiedStreak}
                     streakFreezeEnabled={streakProtection.freezeEnabled}
@@ -2493,7 +2458,6 @@ export default function App() {
                         void performCloudSyncForUser(userRef.current);
                       }
                     }}
-                    onImportRuns={handleImportRuns}
                     onSelectRun={(run) => {
                       setSelectedRun(run);
                       setScreen('summary');
@@ -2531,6 +2495,16 @@ export default function App() {
                   onRewardedAdClaimed={handleRewardedAdClaimed}
                   theme={theme}
                   onChangeTheme={handleChangeTheme}
+                  countdownSec={countdownSec}
+                  onSelectCountdownSec={handleSelectCountdownSec}
+                  autoPauseEnabled={autoPauseEnabled}
+                  onToggleAutoPause={handleToggleAutoPauseEnabled}
+                  voiceAlertsEnabled={voiceAlertsEnabled}
+                  onToggleVoiceAlerts={handleToggleVoiceAlerts}
+                  splitAlertInterval={splitAlertInterval}
+                  onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
+                  splitAlertCueMode={splitAlertCueMode}
+                  onSelectSplitAlertCueMode={handleSelectSplitAlertCueMode}
                   authReady={authReady}
                   user={user}
                   isSyncing={isSyncing}
