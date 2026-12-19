@@ -793,126 +793,85 @@ export function getWeeklyRankGuidance(
   };
 }
 
-const WEEKLY_BOTS_STORAGE_KEY = 'exactrun_weekly_bots_v1';
+const WEEKLY_BOTS_STORAGE_KEY = 'exactrun_weekly_bots_v2';
 
-interface BotRunnerTemplate {
-  uid: string;
-  displayName: string;
+interface BotSlotTemplate {
+  slotId: string;
   rankTier: RankTier;
   baseStreak: number;
-  monStartPts: number;
-  sunEndPts: number;
+  dailyKmMin: number;
+  dailyKmMax: number;
+  runChancePct: number;
   tierBaseTotalPts: number;
 }
 
-const WEEKLY_BOT_ROSTER: BotRunnerTemplate[] = [
-  {
-    uid: 'bot_bilal_k',
-    displayName: 'Bilal K.',
-    rankTier: 'Platinum 3',
-    baseStreak: 13,
-    monStartPts: 258,
-    sunEndPts: 396,
-    tierBaseTotalPts: 1420,
-  },
-  {
-    uid: 'bot_areeba_s',
-    displayName: 'Areeba S.',
-    rankTier: 'Platinum 2',
-    baseStreak: 11,
-    monStartPts: 228,
-    sunEndPts: 352,
-    tierBaseTotalPts: 1140,
-  },
-  {
-    uid: 'bot_hamza_r',
-    displayName: 'Hamza R.',
-    rankTier: 'Platinum 1',
-    baseStreak: 9,
-    monStartPts: 196,
-    sunEndPts: 308,
-    tierBaseTotalPts: 890,
-  },
-  {
-    uid: 'bot_zain_a',
-    displayName: 'Zain A.',
-    rankTier: 'Gold 3',
-    baseStreak: 8,
-    monStartPts: 168,
-    sunEndPts: 264,
-    tierBaseTotalPts: 690,
-  },
-  {
-    uid: 'bot_sana_n',
-    displayName: 'Sana N.',
-    rankTier: 'Gold 2',
-    baseStreak: 6,
-    monStartPts: 138,
-    sunEndPts: 222,
-    tierBaseTotalPts: 510,
-  },
-  {
-    uid: 'bot_daniyal_m',
-    displayName: 'Daniyal M.',
-    rankTier: 'Gold 1',
-    baseStreak: 5,
-    monStartPts: 112,
-    sunEndPts: 178,
-    tierBaseTotalPts: 370,
-  },
-  {
-    uid: 'bot_usman_t',
-    displayName: 'Usman T.',
-    rankTier: 'Bronze 3',
-    baseStreak: 4,
-    monStartPts: 86,
-    sunEndPts: 138,
-    tierBaseTotalPts: 250,
-  },
-  {
-    uid: 'bot_faizan_q',
-    displayName: 'Faizan Q.',
-    rankTier: 'Bronze 2',
-    baseStreak: 3,
-    monStartPts: 62,
-    sunEndPts: 98,
-    tierBaseTotalPts: 160,
-  },
-  {
-    uid: 'bot_talha_h',
-    displayName: 'Talha H.',
-    rankTier: 'Bronze 2',
-    baseStreak: 2,
-    monStartPts: 42,
-    sunEndPts: 72,
-    tierBaseTotalPts: 115,
-  },
-  {
-    uid: 'bot_huzaifa_w',
-    displayName: 'Huzaifa W.',
-    rankTier: 'Bronze 1',
-    baseStreak: 2,
-    monStartPts: 26,
-    sunEndPts: 48,
-    tierBaseTotalPts: 65,
-  },
-  {
-    uid: 'bot_maham_z',
-    displayName: 'Maham Z.',
-    rankTier: 'Bronze 1',
-    baseStreak: 1,
-    monStartPts: 14,
-    sunEndPts: 28,
-    tierBaseTotalPts: 35,
-  },
+/**
+ * Expanded realistic runner name pool with natural initial and surname variations.
+ * Each week deterministically picks a unique 11-runner lineup from this pool so
+ * the weekly leaderboard stays consistent all week while feeling less repetitive.
+ */
+const BOT_NAME_POOL: string[] = [
+  'Bilal K.',
+  'Areeba S.',
+  'Hamza Raza',
+  'Zain A.',
+  'Sana N.',
+  'Daniyal M.',
+  'Usman Tariq',
+  'Faizan Q.',
+  'Talha H.',
+  'Huzaifa W.',
+  'Maham Z.',
+  'Saad Malik',
+  'Hira B.',
+  'Omar Farooq',
+  'Ayesha R.',
+  'Ahmed N.',
+  'Nadia K.',
+  'Kamran S.',
+  'Zara J.',
+  'Rehan A.',
+  'Taha Mirza',
+  'Maryam F.',
+  'Junaid Iqbal',
+  'Eman C.',
+  'Waqas H.',
+  'Laiba D.',
+  'Salman Y.',
+  'Sadia M.',
+  'Arslan Gill',
+  'Kiran P.',
+  'Fawad Bhatti',
+  'Mehwish A.',
 ];
+
+const WEEKLY_BOT_SLOTS: BotSlotTemplate[] = [
+  { slotId: 'slot_01', rankTier: 'Platinum 3', baseStreak: 11, dailyKmMin: 4.4, dailyKmMax: 6.2, runChancePct: 92, tierBaseTotalPts: 1420 },
+  { slotId: 'slot_02', rankTier: 'Platinum 2', baseStreak: 9, dailyKmMin: 3.9, dailyKmMax: 5.6, runChancePct: 88, tierBaseTotalPts: 1140 },
+  { slotId: 'slot_03', rankTier: 'Platinum 1', baseStreak: 8, dailyKmMin: 3.4, dailyKmMax: 5.1, runChancePct: 84, tierBaseTotalPts: 890 },
+  { slotId: 'slot_04', rankTier: 'Gold 3', baseStreak: 7, dailyKmMin: 3.0, dailyKmMax: 4.6, runChancePct: 80, tierBaseTotalPts: 690 },
+  { slotId: 'slot_05', rankTier: 'Gold 2', baseStreak: 5, dailyKmMin: 2.6, dailyKmMax: 4.2, runChancePct: 76, tierBaseTotalPts: 510 },
+  { slotId: 'slot_06', rankTier: 'Gold 1', baseStreak: 4, dailyKmMin: 2.3, dailyKmMax: 3.7, runChancePct: 72, tierBaseTotalPts: 370 },
+  { slotId: 'slot_07', rankTier: 'Bronze 3', baseStreak: 3, dailyKmMin: 2.0, dailyKmMax: 3.3, runChancePct: 68, tierBaseTotalPts: 250 },
+  { slotId: 'slot_08', rankTier: 'Bronze 2', baseStreak: 2, dailyKmMin: 1.7, dailyKmMax: 2.9, runChancePct: 64, tierBaseTotalPts: 160 },
+  { slotId: 'slot_09', rankTier: 'Bronze 2', baseStreak: 2, dailyKmMin: 1.4, dailyKmMax: 2.5, runChancePct: 60, tierBaseTotalPts: 115 },
+  { slotId: 'slot_10', rankTier: 'Bronze 1', baseStreak: 1, dailyKmMin: 1.1, dailyKmMax: 2.2, runChancePct: 54, tierBaseTotalPts: 65 },
+  { slotId: 'slot_11', rankTier: 'Bronze 1', baseStreak: 1, dailyKmMin: 0.8, dailyKmMax: 1.8, runChancePct: 48, tierBaseTotalPts: 35 },
+];
+
+interface BotWeekEntrySnapshot {
+  weeklyPoints: number;
+  weeklyDistanceKm: number;
+  currentStreak: number;
+}
 
 interface PersistedBotWeekSnapshot {
   weekKey: string;
-  bots: Record<string, { weeklyPoints: number; currentStreak: number }>;
+  lastDateKey: string;
+  bots: Record<string, BotWeekEntrySnapshot>;
 }
 
-function loadBotWeekSnapshot(weekKey: string): Record<string, { weeklyPoints: number; currentStreak: number }> {
+function loadBotWeekSnapshot(weekKey: string): Record<string, BotWeekEntrySnapshot> {
   try {
     const raw = localStorage.getItem(WEEKLY_BOTS_STORAGE_KEY);
     if (!raw) return {};
@@ -928,68 +887,108 @@ function loadBotWeekSnapshot(weekKey: string): Record<string, { weeklyPoints: nu
 
 function saveBotWeekSnapshot(
   weekKey: string,
-  bots: Record<string, { weeklyPoints: number; currentStreak: number }>
+  lastDateKey: string,
+  bots: Record<string, BotWeekEntrySnapshot>
 ): void {
   try {
-    const payload: PersistedBotWeekSnapshot = { weekKey, bots };
+    const payload: PersistedBotWeekSnapshot = { weekKey, lastDateKey, bots };
     localStorage.setItem(WEEKLY_BOTS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-function getWeekProgressRatio(weekKey: string, now: Date = new Date()): number {
+function getWeekDayIndex(weekKey: string, now: Date = new Date()): number {
   const [y, m, d] = weekKey.split('-').map((n) => parseInt(n, 10));
   if (!y || !m || !d) return 0;
-  const weekStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
-  const weekDurationMs = 7 * 24 * 60 * 60 * 1000;
-  const elapsedMs = Math.max(0, Math.min(weekDurationMs, now.getTime() - weekStartMs));
-  // Quantize into 6-hour buckets so scores stay identical across refreshes and progress smoothly over the week
-  const bucket = Math.min(27, Math.floor(elapsedMs / (6 * 60 * 60 * 1000)));
-  return bucket / 27;
+  const weekStart = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+  const todayStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+  const diffDays = Math.floor((todayStart - weekStart) / (24 * 60 * 60 * 1000));
+  return Math.max(0, Math.min(6, diffDays));
+}
+
+function selectWeeklyBotNames(weekKey: string, count: number): string[] {
+  const scored = BOT_NAME_POOL.map((name) => ({
+    name,
+    hash: parseInt(fnv1aDigest(`ROSTER|${weekKey}|${name}`), 16),
+  }));
+  scored.sort((a, b) => a.hash - b.hash);
+  return scored.slice(0, count).map((item) => item.name);
 }
 
 /**
- * Generates 11 deterministic, persisted weekly AI/bot runners for the active week
- * with subtle time-of-week progression and natural competitive spread around the user.
+ * Generates 11 deterministic weekly bot runners for the active Mon–Sun week.
+ * Weekly km, points, and streaks accumulate step-by-step per calendar day so
+ * tapping Refresh on the same day never scrambles standings, while day-to-day
+ * progression feels gradual and authentic.
  */
 export function buildWeeklyBotRunners(
   state: GamificationState,
   now: Date = new Date()
 ): LeaderboardEntry[] {
   const weekKey = state.currentWeekKey;
-  const progress = getWeekProgressRatio(weekKey, now);
+  const todayKey = getLocalDateKey(now);
+  const dayIndex = getWeekDayIndex(weekKey, now);
+  const selectedNames = selectWeeklyBotNames(weekKey, WEEKLY_BOT_SLOTS.length);
   const persisted = loadBotWeekSnapshot(weekKey);
-  const nextSnapshot: Record<string, { weeklyPoints: number; currentStreak: number }> = {};
+  const nextSnapshot: Record<string, BotWeekEntrySnapshot> = {};
 
-  const computed = WEEKLY_BOT_ROSTER.map((bot, idx) => {
-    const hashNum = parseInt(fnv1aDigest(`${weekKey}|${bot.uid}`), 16);
-    const weeklyPtsJitter = (hashNum % 9) - 4; // -4..+4 deterministic variance per week
-    const streakVariance = ((hashNum >>> 4) % 3) - 1; // -1..+1
+  const computed = WEEKLY_BOT_SLOTS.map((slot, idx) => {
+    const displayName = selectedNames[idx];
+    const uid = `bot_${weekKey}_${slot.slotId}`;
+    const slotSeed = parseInt(fnv1aDigest(`${weekKey}|${slot.slotId}|${displayName}`), 16);
 
-    const scheduledPts = Math.round(
-      bot.monStartPts + (bot.sunEndPts - bot.monStartPts) * progress + weeklyPtsJitter
-    );
-    const dayStepStreakBonus =
-      progress >= 0.65 && idx <= 6 ? 1 : progress >= 0.35 && idx <= 4 ? 1 : 0;
-    const scheduledStreak = Math.min(
-      14,
-      Math.max(1, bot.baseStreak + streakVariance + dayStepStreakBonus)
-    );
+    // Accumulate realistic daily runs across completed days 0..dayIndex (Mon..today)
+    let accumulatedKm = 0;
+    let accumulatedPts = 0;
+    let streak = Math.max(1, slot.baseStreak + ((slotSeed % 3) - 1));
 
-    const prev = persisted[bot.uid];
+    for (let d = 0; d <= dayIndex; d++) {
+      const dayHash = parseInt(fnv1aDigest(`${weekKey}|${slot.slotId}|day_${d}`), 16);
+      const runsToday = d === 0 || dayHash % 100 < slot.runChancePct;
+      if (runsToday) {
+        const frac = (dayHash >>> 8) / 0xffffff;
+        const rawKm = slot.dailyKmMin + (slot.dailyKmMax - slot.dailyKmMin) * frac;
+        const dayKm = Number(rawKm.toFixed(1));
+        const dayPts = Math.round(dayKm * 10) + (dayKm >= 2.0 ? 5 : 0);
+        accumulatedKm = Number((accumulatedKm + dayKm).toFixed(1));
+        accumulatedPts += dayPts;
+        if (dayKm >= 2.0 && d > 0) {
+          streak += 1;
+        }
+      }
+    }
+
+    const cappedStreak = Math.min(21, Math.max(1, streak));
+    const prev = persisted[uid];
+
     const monotonicPts = Math.max(
       10,
-      scheduledPts,
+      accumulatedPts,
       typeof prev?.weeklyPoints === 'number' && Number.isFinite(prev.weeklyPoints)
         ? prev.weeklyPoints
         : 0
     );
+    const monotonicKm = Math.max(
+      0.8,
+      accumulatedKm,
+      typeof prev?.weeklyDistanceKm === 'number' && Number.isFinite(prev.weeklyDistanceKm)
+        ? prev.weeklyDistanceKm
+        : 0
+    );
     const monotonicStreak = Math.min(
-      14,
+      21,
       Math.max(
         1,
-        scheduledStreak,
+        cappedStreak,
         typeof prev?.currentStreak === 'number' && Number.isFinite(prev.currentStreak)
           ? prev.currentStreak
           : 1
@@ -997,50 +996,50 @@ export function buildWeeklyBotRunners(
     );
 
     return {
-      bot,
+      uid,
+      displayName,
+      slot,
       weeklyPoints: monotonicPts,
+      weeklyDistanceKm: Number(monotonicKm.toFixed(1)),
       currentStreak: monotonicStreak,
     };
   });
 
-  // Ensure the user always has reachable targets just ahead even if they push past default bot paces
+  // Deterministic competitive ceiling only if the user surpasses the top weekly bot
   const userPts = Math.max(0, state.weeklyPoints);
-  const hasCloseTargetAhead = computed.some(
-    (item) => item.weeklyPoints >= userPts + 6 && item.weeklyPoints <= userPts + 38
-  );
-  if (!hasCloseTargetAhead && userPts < 425) {
-    // Pick the nearest Platinum/Gold challenger just below or above to pace realistically ahead
-    const targetCandidate =
-      computed.find((item) => item.weeklyPoints >= userPts) ?? computed[0];
-    if (targetCandidate) {
-      targetCandidate.weeklyPoints = Math.min(
-        445,
-        Math.max(targetCandidate.weeklyPoints, userPts + 16)
-      );
-    }
-    if (computed[0].weeklyPoints <= userPts + 12 && userPts < 430) {
-      computed[0].weeklyPoints = Math.min(448, Math.max(computed[0].weeklyPoints, userPts + 28));
-    }
+  if (computed.length > 0 && userPts > computed[0].weeklyPoints && userPts < 425) {
+    const bump = 12 + (parseInt(fnv1aDigest(`PACE|${weekKey}|${todayKey}`), 16) % 14);
+    computed[0].weeklyPoints = Math.min(445, userPts + bump);
+    computed[0].weeklyDistanceKm = Number(
+      Math.max(computed[0].weeklyDistanceKm, computed[0].weeklyPoints / 11.2).toFixed(1)
+    );
   }
 
-  const entries: LeaderboardEntry[] = computed.map(({ bot, weeklyPoints, currentStreak }) => {
-    nextSnapshot[bot.uid] = { weeklyPoints, currentStreak };
-    const totalPts = bot.tierBaseTotalPts + weeklyPoints;
+  const entries: LeaderboardEntry[] = computed.map((item) => {
+    nextSnapshot[item.uid] = {
+      weeklyPoints: item.weeklyPoints,
+      weeklyDistanceKm: item.weeklyDistanceKm,
+      currentStreak: item.currentStreak,
+    };
+    const totalPts = item.slot.tierBaseTotalPts + item.weeklyPoints;
+    const totalKm = Number(
+      (item.slot.tierBaseTotalPts / 11.2 + item.weeklyDistanceKm).toFixed(1)
+    );
     return {
-      uid: bot.uid,
-      displayName: bot.displayName,
+      uid: item.uid,
+      displayName: item.displayName,
       weekKey,
-      weeklyPoints,
+      weeklyPoints: item.weeklyPoints,
       totalPoints: totalPts,
-      currentStreak,
-      rankTier: bot.rankTier,
-      weeklyDistanceKm: Number((weeklyPoints / 11.2).toFixed(1)),
-      totalDistanceKm: Number((totalPts / 11.2).toFixed(1)),
+      currentStreak: item.currentStreak,
+      rankTier: item.slot.rankTier,
+      weeklyDistanceKm: item.weeklyDistanceKm,
+      totalDistanceKm: totalKm,
       isBenchmark: true,
     };
   });
 
-  saveBotWeekSnapshot(weekKey, nextSnapshot);
+  saveBotWeekSnapshot(weekKey, todayKey, nextSnapshot);
   return entries;
 }
 
@@ -1166,207 +1165,6 @@ export function buildFallbackLeaderboard(
   selfDisplayName = 'You'
 ): LeaderboardEntry[] {
   return mergeLeaderboardWithBots(state, selfDisplayName, null);
-}
-
-// ============================================================================
-// Lightweight Friends / Group Invite Code Standings (Local-first, zero Firestore breakage)
-// ============================================================================
-
-export const FRIENDS_GROUP_STORAGE_KEY = 'exactrun_friends_group_v1';
-
-export interface CustomGroupMember {
-  uid: string;
-  displayName: string;
-  weeklyPoints: number;
-  totalPoints: number;
-  currentStreak: number;
-  rankTier: RankTier;
-}
-
-export interface FriendsGroupState {
-  groupCode: string;
-  groupName: string;
-  customMembers: CustomGroupMember[];
-}
-
-function generateDefaultGroupCode(): string {
-  const suffix = Math.floor(1000 + Math.random() * 9000);
-  return `ER-${suffix}`;
-}
-
-export function sanitizeGroupCode(raw: string): string {
-  return raw
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 14);
-}
-
-export function loadFriendsGroup(): FriendsGroupState {
-  try {
-    const raw = localStorage.getItem(FRIENDS_GROUP_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<FriendsGroupState>;
-      const code = sanitizeGroupCode(parsed?.groupCode || '');
-      if (code.length >= 3) {
-        return {
-          groupCode: code,
-          groupName:
-            typeof parsed?.groupName === 'string' && parsed.groupName.trim()
-              ? parsed.groupName.trim().slice(0, 32)
-              : `Group ${code}`,
-          customMembers: Array.isArray(parsed?.customMembers)
-            ? parsed.customMembers.filter(
-                (m): m is CustomGroupMember =>
-                  Boolean(m && typeof m.uid === 'string' && typeof m.displayName === 'string')
-              )
-            : [],
-        };
-      }
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  const initial: FriendsGroupState = {
-    groupCode: generateDefaultGroupCode(),
-    groupName: 'Morning Pacers',
-    customMembers: [],
-  };
-  saveFriendsGroup(initial);
-  return initial;
-}
-
-export function saveFriendsGroup(group: FriendsGroupState): FriendsGroupState {
-  try {
-    localStorage.setItem(FRIENDS_GROUP_STORAGE_KEY, JSON.stringify(group));
-  } catch {
-    // Ignore storage quota errors
-  }
-  return group;
-}
-
-export function createOrJoinFriendsGroup(
-  codeInput: string,
-  nameInput?: string
-): FriendsGroupState {
-  const cleanCode = sanitizeGroupCode(codeInput) || generateDefaultGroupCode();
-  const existing = loadFriendsGroup();
-  const next: FriendsGroupState = {
-    groupCode: cleanCode,
-    groupName:
-      nameInput && nameInput.trim()
-        ? nameInput.trim().slice(0, 32)
-        : existing.groupCode === cleanCode
-        ? existing.groupName
-        : `Squad ${cleanCode}`,
-    customMembers: existing.groupCode === cleanCode ? existing.customMembers : [],
-  };
-  return saveFriendsGroup(next);
-}
-
-export function addFriendToGroup(
-  displayNameInput: string,
-  weeklyPtsHint?: number
-): FriendsGroupState {
-  const group = loadFriendsGroup();
-  const cleanName = displayNameInput.trim().slice(0, 24);
-  if (!cleanName) return group;
-  if (
-    group.customMembers.some(
-      (m) => m.displayName.toLowerCase() === cleanName.toLowerCase()
-    )
-  ) {
-    return group;
-  }
-
-  const hashNum = parseInt(fnv1aDigest(`${group.groupCode}|${cleanName}`), 16);
-  const weeklyPts =
-    typeof weeklyPtsHint === 'number' && Number.isFinite(weeklyPtsHint)
-      ? Math.max(0, Math.round(weeklyPtsHint))
-      : 35 + (hashNum % 165);
-  const rankTier: RankTier =
-    weeklyPts >= 260
-      ? 'Platinum 1'
-      : weeklyPts >= 180
-      ? 'Gold 2'
-      : weeklyPts >= 110
-      ? 'Gold 1'
-      : weeklyPts >= 60
-      ? 'Bronze 2'
-      : 'Bronze 1';
-
-  const member: CustomGroupMember = {
-    uid: `friend_${fnv1aDigest(cleanName)}`,
-    displayName: cleanName,
-    weeklyPoints: weeklyPts,
-    totalPoints: weeklyPts + 80 + (hashNum % 320),
-    currentStreak: 1 + (hashNum % 9),
-    rankTier,
-  };
-
-  return saveFriendsGroup({
-    ...group,
-    customMembers: [...group.customMembers, member],
-  });
-}
-
-export function removeFriendFromGroup(uid: string): FriendsGroupState {
-  const group = loadFriendsGroup();
-  return saveFriendsGroup({
-    ...group,
-    customMembers: group.customMembers.filter((m) => m.uid !== uid),
-  });
-}
-
-export function buildFriendsGroupLeaderboard(
-  state: GamificationState,
-  group: FriendsGroupState,
-  selfDisplayName = 'You',
-  cloudEntries: LeaderboardEntry[] | null = null,
-  selfDistances?: { weeklyDistanceKm?: number; totalDistanceKm?: number }
-): LeaderboardEntry[] {
-  const allWeek = mergeLeaderboardWithBots(
-    state,
-    selfDisplayName,
-    cloudEntries,
-    selfDistances
-  );
-  const selfRow = allWeek.find((e) => e.isSelf);
-  const pool = allWeek.filter((e) => !e.isSelf);
-
-  // Deterministically select 4 group peers seeded by the active groupCode so any two runners
-  // sharing the same group code get a consistent competitive squad alongside their added friends.
-  const seededHash = parseInt(fnv1aDigest(`GROUP|${group.groupCode}`), 16);
-  const selectedPeers: LeaderboardEntry[] = [];
-  if (pool.length > 0) {
-    const startIdx = seededHash % pool.length;
-    const count = Math.min(4, pool.length);
-    for (let i = 0; i < count; i++) {
-      const candidate = pool[(startIdx + i * 2) % pool.length];
-      if (!selectedPeers.some((p) => p.uid === candidate.uid)) {
-        selectedPeers.push(candidate);
-      }
-    }
-  }
-
-  const customRows: LeaderboardEntry[] = group.customMembers.map((m) => ({
-    uid: m.uid,
-    displayName: m.displayName,
-    weekKey: state.currentWeekKey,
-    weeklyPoints: m.weeklyPoints,
-    totalPoints: m.totalPoints,
-    currentStreak: m.currentStreak,
-    rankTier: m.rankTier,
-    weeklyDistanceKm: Number((m.weeklyPoints / 11).toFixed(1)),
-    totalDistanceKm: Number((m.totalPoints / 11).toFixed(1)),
-  }));
-
-  const combined = [
-    ...(selfRow ? [selfRow] : []),
-    ...customRows,
-    ...selectedPeers,
-  ];
-  return sortLeaderboardEntries(combined);
 }
 
 export function getStreakFreezeSummary(

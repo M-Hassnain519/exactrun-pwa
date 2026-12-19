@@ -1,4 +1,4 @@
-import { Award, Flame, Route, Timer } from 'lucide-react';
+import { Flame, Route, Timer } from 'lucide-react';
 import {
   formatPersonalBestDistance,
   formatPersonalBestTime,
@@ -28,13 +28,6 @@ export function PersonalBestsSection({
       sub: summary.best2kmSec !== null ? 'Fastest 2k' : 'Run 2.0+ km',
       icon: Timer,
       accent: 'text-emerald-700 dark:text-emerald-400',
-    },
-    {
-      label: 'Best 5 km',
-      value: formatPersonalBestTime(summary.best5kmSec),
-      sub: summary.best5kmSec !== null ? 'Fastest 5k' : 'Run 5.0+ km',
-      icon: Award,
-      accent: 'text-sky-700 dark:text-sky-400',
     },
     {
       label: 'Longest Run',
@@ -70,7 +63,7 @@ export function PersonalBestsSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {items.map((item) => {
           const Icon = item.icon;
           return (

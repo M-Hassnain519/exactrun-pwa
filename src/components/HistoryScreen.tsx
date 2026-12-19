@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
 import {
   Award,
-  CheckCircle2,
   ChevronRight,
   Clock,
   HardDrive,
@@ -94,12 +93,7 @@ export function HistoryScreen({
       );
     }
     if (user && run.syncStatus === 'synced') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 whitespace-nowrap dark:bg-emerald-950/60 dark:text-emerald-300">
-          <CheckCircle2 className="h-2.5 w-2.5" />
-          <span>Synced</span>
-        </span>
-      );
+      return null;
     }
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">

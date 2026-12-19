@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Award,
-  Check,
-  Copy,
   Crown,
   Flame,
   Lock,
@@ -11,9 +9,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Trophy,
-  UserPlus,
-  Users,
-  X,
 } from 'lucide-react';
 import {
   GamificationState,
@@ -23,24 +18,18 @@ import {
 import { isRewardedAdsEnabled } from '../utils/adConfig';
 import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
 import {
-  addFriendToGroup,
-  buildFriendsGroupLeaderboard,
   buildOverallLeaderboard,
-  createOrJoinFriendsGroup,
   DAILY_RUN_POINTS_CAP,
-  FriendsGroupState,
   getWeekRangeLabel,
   getWeeklyRankGuidance,
   LEADERBOARD_UNLOCK_POINTS,
   LEADERBOARD_UNLOCK_STREAK_DAYS,
-  loadFriendsGroup,
   mergeLeaderboardWithBots,
   RANK_TIERS,
   RankTierDefinition,
-  removeFriendFromGroup,
 } from '../utils/gamification';
 
-export type LeaderboardFilter = 'week' | 'friends' | 'overall';
+export type LeaderboardFilter = 'week' | 'overall';
 
 interface RanksScreenProps {
   gamification: GamificationState;
@@ -121,12 +110,6 @@ export function RanksScreen({
   const [boardSource, setBoardSource] = useState<'cloud' | 'local'>('local');
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [activeFilter, setActiveFilter] = useState<LeaderboardFilter>('week');
-  const [friendsGroup, setFriendsGroup] = useState<FriendsGroupState>(() =>
-    loadFriendsGroup()
-  );
-  const [groupCodeDraft, setGroupCodeDraft] = useState('');
-  const [friendNameDraft, setFriendNameDraft] = useState('');
-  const [copiedCode, setCopiedCode] = useState(false);
 
   const showRewardedAdsInfo =
     isRewardedAdsEnabled() || gamification.todayAdsWatched > 0;
@@ -214,15 +197,6 @@ export function RanksScreen({
         selfDistances
       );
     }
-    if (activeFilter === 'friends') {
-      return buildFriendsGroupLeaderboard(
-        gamification,
-        friendsGroup,
-        selfDisplayName,
-        activeCloud,
-        selfDistances
-      );
-    }
     return mergeLeaderboardWithBots(
       gamification,
       selfDisplayName,
@@ -232,7 +206,6 @@ export function RanksScreen({
   }, [
     activeFilter,
     gamification,
-    friendsGroup,
     selfDisplayName,
     boardSource,
     cloudEntries,
@@ -241,36 +214,6 @@ export function RanksScreen({
 
   const selfIndex = displayedEntries.findIndex((e) => e.isSelf);
   const selfEntry = selfIndex >= 0 ? displayedEntries[selfIndex] : null;
-
-  const handleJoinGroupCode = () => {
-    if (!groupCodeDraft.trim()) return;
-    const updated = createOrJoinFriendsGroup(groupCodeDraft);
-    setFriendsGroup(updated);
-    setGroupCodeDraft('');
-  };
-
-  const handleCopyInviteCode = async () => {
-    try {
-      await navigator.clipboard?.writeText(
-        `Join my ExactRun group with invite code: ${friendsGroup.groupCode}`
-      );
-      setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
-
-  const handleAddFriend = () => {
-    if (!friendNameDraft.trim()) return;
-    const updated = addFriendToGroup(friendNameDraft);
-    setFriendsGroup(updated);
-    setFriendNameDraft('');
-  };
-
-  const handleRemoveFriend = (uid: string) => {
-    setFriendsGroup(removeFriendFromGroup(uid));
-  };
 
   const currentTierIndex = RANK_TIERS.findIndex(
     (t) => t.tier === gamification.rankTier
@@ -553,7 +496,7 @@ export function RanksScreen({
                   Leaderboard Locked
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Unlock weekly, group &amp; overall standings with either milestone:
+                  Unlock weekly &amp; overall standings with either milestone:
                 </p>
               </div>
             </div>
@@ -603,15 +546,11 @@ export function RanksScreen({
                   <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                     {activeFilter === 'overall'
                       ? 'Overall Standings'
-                      : activeFilter === 'friends'
-                      ? `${friendsGroup.groupName} · Group`
                       : 'Weekly Leaderboard'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {activeFilter === 'overall'
                       ? 'All-time verified points & cumulative distance'
-                      : activeFilter === 'friends'
-                      ? `Invite Code: ${friendsGroup.groupCode} · ${weekLabel}`
                       : boardSource === 'cloud'
                       ? `Live standings · ${weekLabel}`
                       : `Local standings · ${weekLabel}${user ? '' : ' · Sign in on Profile for live rankings'}`}
@@ -620,7 +559,7 @@ export function RanksScreen({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Filter Pills: This Week (default) | Friends / Group | Overall */}
+                {/* Filter Pills: This Week (default) | Overall */}
                 <div
                   className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
                   role="tablist"
@@ -629,7 +568,6 @@ export function RanksScreen({
                   {(
                     [
                       { id: 'week', label: 'This Week' },
-                      { id: 'friends', label: 'Friends / Group' },
                       { id: 'overall', label: 'Overall' },
                     ] as Array<{ id: LeaderboardFilter; label: string }>
                   ).map((tab) => {
@@ -696,87 +634,6 @@ export function RanksScreen({
               </div>
             )}
 
-            {/* Lightweight Friends / Group Invite Code & Member Controls */}
-            {activeFilter === 'friends' && (
-              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs">
-                    <Users className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                    <span className="font-semibold text-slate-800 dark:text-slate-100">
-                      Group Code:
-                    </span>
-                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                      {friendsGroup.groupCode}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyInviteCode()}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        <span>Copied Invite</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copy Invite</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={groupCodeDraft}
-                      onChange={(e) => setGroupCodeDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleJoinGroupCode();
-                      }}
-                      placeholder="Enter group code (e.g. ER-5K)"
-                      maxLength={14}
-                      aria-label="Join or create group invite code"
-                      className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleJoinGroupCode}
-                      className="min-h-[36px] shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-500 dark:text-slate-950"
-                    >
-                      Join / Set
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={friendNameDraft}
-                      onChange={(e) => setFriendNameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleAddFriend();
-                      }}
-                      placeholder="Add friend name"
-                      maxLength={24}
-                      aria-label="Add friend to group"
-                      className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddFriend}
-                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300"
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      <span>Add</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             <div className="overflow-x-auto" data-no-swipe="true">
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead>
@@ -795,7 +652,6 @@ export function RanksScreen({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {displayedEntries.map((entry, idx) => {
-                    const isCustomFriend = entry.uid.startsWith('friend_');
                     const distKm =
                       activeFilter === 'overall'
                         ? entry.totalDistanceKm ?? Number((entry.totalPoints / 11).toFixed(1))
@@ -816,19 +672,7 @@ export function RanksScreen({
                           {idx + 1}
                         </td>
                         <td className="py-2.5 pr-3">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate">{entry.displayName}</span>
-                            {isCustomFriend && activeFilter === 'friends' && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveFriend(entry.uid)}
-                                aria-label={`Remove ${entry.displayName}`}
-                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-rose-600 dark:hover:bg-slate-800"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
+                          <span className="truncate">{entry.displayName}</span>
                         </td>
                         <td className="py-2.5 pr-3">
                           <span
