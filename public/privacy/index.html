@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — ExactRun</title>
+    <meta
+      name="description"
+      content="Privacy Policy for ExactRun GPS running tracker covering foreground GPS location usage, optional account sync, offline storage, and user data controls."
+    />
+    <meta name="theme-color" content="#059669" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #059669;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b111e;
+          --card: #11192b;
+          --border: #1e293b;
+          --text: #f8fafc;
+          --muted: #cbd5e1;
+          --accent: #34d399;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+        padding: 24px 16px 48px;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 28px 24px;
+      }
+      a { color: var(--accent); text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      h1 { font-size: 1.75rem; margin: 12px 0 4px; line-height: 1.25; }
+      h2 { font-size: 1.05rem; margin: 24px 0 8px; padding-top: 18px; border-top: 1px solid var(--border); }
+      p { margin: 0 0 10px; font-size: 0.94rem; color: var(--muted); }
+      .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 16px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/">&larr; Back to ExactRun</a>
+      <h1>Privacy Policy</h1>
+      <p class="meta">ExactRun &middot; Precision GPS Run Tracker &middot; Updated December 2026</p>
+
+      <h2>1. Foreground GPS Location Usage</h2>
+      <p>
+        ExactRun accesses your device&rsquo;s GPS location strictly in the foreground while
+        locking signal or actively tracking a run. ExactRun does not track your location
+        in the background when the app is closed.
+      </p>
+      <p>
+        GPS coordinates are processed locally on your device to calculate distance, pace,
+        500m/1 km splits, and route maps. ExactRun never sells or shares your raw GPS route
+        coordinates with third-party data brokers.
+      </p>
+
+      <h2>2. Optional Account Sign-In &amp; Cloud Sync</h2>
+      <p>
+        Signing in with Google is optional. When enabled, ExactRun uses Firebase Authentication
+        and Cloud Firestore to store and sync your run history, profile metrics, and verified
+        points to your private account across devices.
+      </p>
+      <p>
+        If you unlock weekly standings while signed in, only non-personal standing fields
+        (display name, weekly points, streak count, and rank tier) are shown on the leaderboard&mdash;never
+        your email address or GPS route coordinates.
+      </p>
+
+      <h2>3. Offline Storage &amp; Data Persistence</h2>
+      <p>
+        Saved runs, active session recovery drafts, and app preferences are stored locally
+        in your browser (localStorage and IndexedDB) so tracking and history remain available
+        offline and sync automatically when connectivity returns.
+      </p>
+
+      <h2>4. Advertising &amp; Data Controls</h2>
+      <p>
+        ExactRun displays banner ads outside active runs and optional, user-initiated rewarded
+        ads in Profile. Third-party ad partners may use standard cookies or device identifiers
+        according to your browser or device privacy settings.
+      </p>
+      <p>
+        You can delete saved runs in History, clear local browser storage at any time, or sign
+        out from Google Sync inside Profile.
+      </p>
+    </main>
+  </body>
+</html>

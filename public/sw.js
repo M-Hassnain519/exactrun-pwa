@@ -1,8 +1,9 @@
-const CACHE_NAME = 'exactrun-static-v6';
+const CACHE_NAME = 'exactrun-static-v7';
 
 const PRECACHE_URLS = [
   '/',
   '/index.html',
+  '/privacy/index.html',
   '/manifest.json?v=4',
   '/brand-mark-light.png',
   '/brand-mark-dark.png',
@@ -68,9 +69,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept Vite dev HMR / client scripts or live version check
+  // Never intercept Vite dev HMR / client scripts, assetlinks, or live version check
   if (
     url.pathname === '/version.json' ||
+    url.pathname.startsWith('/.well-known/') ||
     url.pathname.startsWith('/@vite') ||
     url.pathname.startsWith('/@react-refresh') ||
     url.pathname.startsWith('/@id') ||
@@ -80,14 +82,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests, HTML shell, manifest.json, and ads.txt: network-first (no-store) with offline fallback
+  // Navigation requests, HTML shell, /privacy, manifest.json, and ads.txt: network-first (no-store) with offline fallback
   if (
     request.mode === 'navigate' ||
     url.pathname === '/' ||
     url.pathname === '/index.html' ||
+    url.pathname === '/privacy' ||
+    url.pathname === '/privacy/' ||
+    url.pathname === '/privacy/index.html' ||
     url.pathname === '/manifest.json' ||
     url.pathname === '/ads.txt'
   ) {
+    const isPrivacyRoute =
+      url.pathname === '/privacy' ||
+      url.pathname === '/privacy/' ||
+      url.pathname === '/privacy/index.html';
     event.respondWith(
       fetch(request, { cache: 'no-store' })
         .then((response) => {
@@ -98,7 +107,13 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() =>
-          caches.match(request).then((hit) => hit || caches.match('/index.html'))
+          caches.match(request).then(
+            (hit) =>
+              hit ||
+              (isPrivacyRoute
+                ? caches.match('/privacy/index.html')
+                : caches.match('/index.html'))
+          )
         )
     );
     return;

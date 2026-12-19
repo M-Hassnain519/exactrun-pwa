@@ -1,0 +1,13 @@
+[
+  {
+    "_instructions": "TEMPLATE PLACEHOLDER: Replace package_name and sha256_cert_fingerprints with your Google Play release/app-signing SHA-256 fingerprint before publishing the TWA, then remove this _instructions field.",
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.exactrun_pwa.twa",
+      "sha256_cert_fingerprints": [
+        "REPLACE_WITH_RELEASE_SHA256_FINGERPRINT"
+      ]
+    }
+  }
+]

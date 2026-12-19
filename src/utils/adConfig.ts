@@ -92,5 +92,5 @@ export function resolveActiveAdMode(config: AdNetworkConfig = AD_CONFIG): AdNetw
   if (isLiveAdNetworkConfigured(config)) {
     return config.preferredProvider;
   }
-  return 'custom_sdk';
+  return 'preview';
 }

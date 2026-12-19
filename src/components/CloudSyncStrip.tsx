@@ -28,6 +28,16 @@ export function CloudSyncStrip({
 
   const hasPending = pendingSyncCount > 0;
 
+  const isSyncPausedMessage =
+    authError !== null &&
+    (authError.startsWith('Cloud sync paused temporarily') ||
+      authError.startsWith('Offline right now') ||
+      authError.includes('Cloud backup will retry automatically'));
+
+  const showErrorBanner =
+    Boolean(authError) &&
+    (!isSyncPausedMessage || (Boolean(user) && !isSyncing && hasPending));
+
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
@@ -116,7 +126,7 @@ export function CloudSyncStrip({
         )}
       </div>
 
-      {authError && (
+      {showErrorBanner && (
         <p className="px-1 text-xs text-rose-600 dark:text-rose-400" role="alert">
           {authError}
         </p>

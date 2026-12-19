@@ -62,9 +62,11 @@ interface ProfileScreenProps {
   authReady: boolean;
   user: User | null;
   isSyncing: boolean;
+  pendingSyncCount?: number;
   authError: string | null;
   onSignIn: () => void;
   onSignOut: () => void;
+  onSyncNow?: () => void;
   onOpenDemo: () => void;
   isActiveTab?: boolean;
 }
@@ -101,9 +103,11 @@ export function ProfileScreen({
   authReady,
   user,
   isSyncing,
+  pendingSyncCount = 0,
   authError,
   onSignIn,
   onSignOut,
+  onSyncNow,
   onOpenDemo,
   isActiveTab = true,
 }: ProfileScreenProps) {
@@ -217,9 +221,11 @@ export function ProfileScreen({
         authReady={authReady}
         user={user}
         isSyncing={isSyncing}
+        pendingSyncCount={pendingSyncCount}
         authError={authError}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
+        onSyncNow={onSyncNow}
       />
 
       {/* App Theme Switch (Light default / Dark) */}

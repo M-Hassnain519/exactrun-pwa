@@ -12,17 +12,28 @@ declare global {
   }
 }
 
+export type BannerStatus = 'loading' | 'loaded' | 'failed';
+export type BannerFailureReason =
+  | 'offline'
+  | 'network_or_blocked'
+  | 'no_fill_timeout'
+  | null;
+
 interface AdsterraBanner300x250Props {
   enabled?: boolean;
   /**
    * When true (inside the rewarded ad modal), reserves an exact 300x250 container
    * from mount so loading the iframe causes zero layout shift, and renders a clean
-   * non-blank notice if offline or blocked.
+   * status notice distinguishing offline, blocked/network, and no-fill/no-SDK states.
    */
   reserveSlot?: boolean;
+  /** Increment to trigger a fresh ad load attempt without remounting the modal. */
+  retryAttempt?: number;
+  /** Indicates whether live rewarded ad SDK credentials/bridge are configured. */
+  isLiveSdkConfigured?: boolean;
+  /** Optional callback reporting status and failure cause to parent (stored in ref). */
+  onStatusChange?: (status: BannerStatus, reason: BannerFailureReason) => void;
 }
-
-type BannerStatus = 'loading' | 'loaded' | 'failed';
 
 const ADSTERRA_KEY = '9e1d00a9b43c657c1dfe85d6c050720b';
 const ADSTERRA_SCRIPT_SRC = `https://bauval.org/22/${ADSTERRA_KEY}`;
@@ -35,11 +46,51 @@ function hasRenderedAdNode(container: HTMLDivElement): boolean {
   );
 }
 
+function getFailureCopy(
+  reason: BannerFailureReason,
+  isLiveSdkConfigured: boolean
+): { title: string; detail: string } {
+  if (reason === 'offline') {
+    return {
+      title: 'Offline — Ad Network Unreachable',
+      detail:
+        'No internet connection detected. Complete the 15s fallback timer below to claim your bonus.',
+    };
+  }
+  if (reason === 'network_or_blocked') {
+    return {
+      title: 'Ad Blocked or Network Error',
+      detail:
+        'An ad blocker, DNS filter, or network error blocked the ad script. Complete the 15s fallback timer below to claim your bonus.',
+    };
+  }
+  if (!isLiveSdkConfigured) {
+    return {
+      title: 'No Live Rewarded SDK Configured',
+      detail:
+        'Using the built-in 15s fallback timer flow (display banner returned no fill). Finish the timer below to claim your bonus.',
+    };
+  }
+  return {
+    title: 'No Ad Inventory Available',
+    detail:
+      'No sponsored ad filled right now. Complete the 15s fallback timer below to claim your bonus.',
+  };
+}
+
 export default function AdsterraBanner300x250({
   enabled = true,
   reserveSlot = false,
+  retryAttempt = 0,
+  isLiveSdkConfigured = false,
+  onStatusChange,
 }: AdsterraBanner300x250Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
+
   const [status, setStatus] = useState<BannerStatus>(() => {
     if (!enabled) return 'failed';
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -47,14 +98,27 @@ export default function AdsterraBanner300x250({
     }
     return 'loading';
   });
+  const [failureReason, setFailureReason] = useState<BannerFailureReason>(() => {
+    if (!enabled) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return 'offline';
+    }
+    return null;
+  });
 
   useEffect(() => {
+    const reportStatus = (nextStatus: BannerStatus, reason: BannerFailureReason) => {
+      setStatus(nextStatus);
+      setFailureReason(reason);
+      onStatusChangeRef.current?.(nextStatus, reason);
+    };
+
     if (!enabled) {
-      setStatus('failed');
+      reportStatus('failed', null);
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setStatus('failed');
+      reportStatus('failed', 'offline');
       return;
     }
 
@@ -62,23 +126,63 @@ export default function AdsterraBanner300x250({
     if (!el) return;
 
     let cancelled = false;
-    setStatus('loading');
-    el.innerHTML = '';
+    let settled = false;
+    let onloadTimer1: number | null = null;
+    let onloadTimer2: number | null = null;
+    let fallbackTimer: number | null = null;
 
-    const markLoadedIfPresent = () => {
-      if (cancelled || !containerRef.current) return false;
-      if (hasRenderedAdNode(containerRef.current)) {
-        setStatus('loaded');
-        return true;
+    const clearTimers = () => {
+      if (onloadTimer1 !== null) {
+        window.clearTimeout(onloadTimer1);
+        onloadTimer1 = null;
       }
-      return false;
+      if (onloadTimer2 !== null) {
+        window.clearTimeout(onloadTimer2);
+        onloadTimer2 = null;
+      }
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
     };
+
+    reportStatus('loading', null);
+    el.innerHTML = '';
 
     const observer = new MutationObserver(() => {
       if (markLoadedIfPresent()) {
         observer.disconnect();
       }
     });
+
+    const settleLoaded = () => {
+      if (cancelled || settled) return;
+      settled = true;
+      clearTimers();
+      observer.disconnect();
+      reportStatus('loaded', null);
+    };
+
+    const settleFailed = (reason: Exclude<BannerFailureReason, null>) => {
+      if (cancelled || settled) return;
+      settled = true;
+      clearTimers();
+      observer.disconnect();
+      if (containerRef.current) {
+        containerRef.current.innerHTML = '';
+      }
+      reportStatus('failed', reason);
+    };
+
+    const markLoadedIfPresent = () => {
+      if (cancelled || settled || !containerRef.current) return false;
+      if (hasRenderedAdNode(containerRef.current)) {
+        settleLoaded();
+        return true;
+      }
+      return false;
+    };
+
     observer.observe(el, { childList: true, subtree: true });
 
     window.atOptions = {
@@ -94,17 +198,19 @@ export default function AdsterraBanner300x250({
     script.async = true;
     script.setAttribute('data-cfasync', 'false');
 
-    let onloadTimer1: number | null = null;
-    let onloadTimer2: number | null = null;
-
     script.onload = () => {
+      if (cancelled || settled) return;
       onloadTimer1 = window.setTimeout(() => {
-        if (cancelled) return;
+        if (cancelled || settled) return;
         if (!markLoadedIfPresent()) {
           onloadTimer2 = window.setTimeout(() => {
-            if (cancelled) return;
+            if (cancelled || settled) return;
             if (!markLoadedIfPresent()) {
-              setStatus('failed');
+              settleFailed(
+                typeof navigator !== 'undefined' && navigator.onLine === false
+                  ? 'offline'
+                  : 'no_fill_timeout'
+              );
             }
           }, 1500);
         }
@@ -112,42 +218,41 @@ export default function AdsterraBanner300x250({
     };
 
     script.onerror = () => {
-      if (cancelled) return;
-      observer.disconnect();
-      if (containerRef.current) {
-        containerRef.current.innerHTML = '';
-      }
-      setStatus('failed');
+      settleFailed(
+        typeof navigator !== 'undefined' && navigator.onLine === false
+          ? 'offline'
+          : 'network_or_blocked'
+      );
     };
 
-    const fallbackTimer = window.setTimeout(() => {
-      if (cancelled) return;
+    fallbackTimer = window.setTimeout(() => {
       if (!markLoadedIfPresent()) {
-        observer.disconnect();
-        if (containerRef.current) {
-          containerRef.current.innerHTML = '';
-        }
-        setStatus('failed');
+        settleFailed(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'offline'
+            : 'no_fill_timeout'
+        );
       }
     }, 6500);
 
     try {
       el.appendChild(script);
     } catch {
-      observer.disconnect();
-      window.clearTimeout(fallbackTimer);
-      setStatus('failed');
+      settleFailed(
+        typeof navigator !== 'undefined' && navigator.onLine === false
+          ? 'offline'
+          : 'network_or_blocked'
+      );
     }
 
     return () => {
       cancelled = true;
+      settled = true;
+      clearTimers();
       observer.disconnect();
-      if (onloadTimer1 !== null) window.clearTimeout(onloadTimer1);
-      if (onloadTimer2 !== null) window.clearTimeout(onloadTimer2);
-      window.clearTimeout(fallbackTimer);
       el.innerHTML = '';
     };
-  }, [enabled]);
+  }, [enabled, retryAttempt]);
 
   if (!enabled) {
     return null;
@@ -158,6 +263,11 @@ export default function AdsterraBanner300x250({
   }
 
   if (reserveSlot) {
+    const failureCopy =
+      status === 'failed'
+        ? getFailureCopy(failureReason, isLiveSdkConfigured)
+        : null;
+
     return (
       <div className="flex w-full items-center justify-center">
         <div className="relative flex h-[250px] w-[300px] max-w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
@@ -165,13 +275,13 @@ export default function AdsterraBanner300x250({
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 {status === 'loading'
-                  ? 'Loading Sponsored Ad...'
-                  : 'Sponsored Ad Unavailable'}
+                  ? 'Connecting to Ad Slot...'
+                  : failureCopy?.title}
               </span>
-              <span className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <span className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                 {status === 'loading'
-                  ? 'Keep this window open until the timer completes.'
-                  : 'Connection or ad blocker prevented loading. Finish the timer below to claim your bonus.'}
+                  ? 'Checking ad availability. The 15s fallback timer is running below.'
+                  : failureCopy?.detail}
               </span>
             </div>
           )}

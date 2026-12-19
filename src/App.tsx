@@ -575,14 +575,27 @@ export default function App() {
       setAuthError(null);
     } catch {
       pendingCloudSyncRef.current = true;
-      setPendingSyncCount(loadPendingSyncOps().length);
-      const offline =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
-      setAuthError(
-        offline
-          ? 'Offline right now. Local data is safe and will sync automatically when reconnected.'
-          : 'Cloud sync paused temporarily. Local data remains safe and will retry automatically.'
-      );
+      const remainingQueue = loadPendingSyncOps().length;
+      setPendingSyncCount(remainingQueue);
+      const hasUnsyncedRuns = loadRunHistory().some((r) => r.syncStatus === 'pending');
+      if (remainingQueue > 0 || hasUnsyncedRuns) {
+        const offline =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+        setAuthError(
+          offline
+            ? 'Offline right now. Local data is safe and will sync automatically when reconnected.'
+            : 'Cloud sync paused temporarily. Local data remains safe and will retry automatically.'
+        );
+      } else {
+        setAuthError((prev) =>
+          prev &&
+          (prev.startsWith('Cloud sync paused temporarily') ||
+            prev.startsWith('Offline right now') ||
+            prev.includes('Cloud backup will retry automatically'))
+            ? null
+            : prev
+        );
+      }
     } finally {
       syncInFlightRef.current = false;
       setIsSyncing(false);
@@ -699,6 +712,20 @@ export default function App() {
       void performCloudSyncForUser(userRef.current);
     }
   }, [screen, performCloudSyncForUser]);
+
+  // Clear any stale sync-paused banner whenever the pending sync queue reaches 0
+  useEffect(() => {
+    if (pendingSyncCount === 0 && !isSyncing) {
+      setAuthError((prev) =>
+        prev &&
+        (prev.startsWith('Cloud sync paused temporarily') ||
+          prev.startsWith('Offline right now') ||
+          prev.includes('Cloud backup will retry automatically'))
+          ? null
+          : prev
+      );
+    }
+  }, [pendingSyncCount, isSyncing]);
 
   const persistCurrentRunSnapshot = useCallback(() => {
     if (screenRef.current !== 'live') return;
@@ -1787,7 +1814,18 @@ export default function App() {
           setRuns(syncedList);
           const refreshed = syncedList.find((r) => r.id === runId);
           if (refreshed) setSelectedRun(refreshed);
-          setPendingSyncCount(loadPendingSyncOps().length);
+          const remaining = loadPendingSyncOps().length;
+          setPendingSyncCount(remaining);
+          if (remaining === 0) {
+            setAuthError((prev) =>
+              prev &&
+              (prev.startsWith('Cloud sync paused temporarily') ||
+                prev.startsWith('Offline right now') ||
+                prev.includes('Cloud backup will retry automatically'))
+                ? null
+                : prev
+            );
+          }
         })
         .catch(() => {
           pendingCloudSyncRef.current = true;
@@ -2508,9 +2546,15 @@ export default function App() {
                   authReady={authReady}
                   user={user}
                   isSyncing={isSyncing}
+                  pendingSyncCount={pendingSyncCount}
                   authError={authError}
                   onSignIn={() => void handleSignIn()}
                   onSignOut={() => void handleSignOut()}
+                  onSyncNow={() => {
+                    if (userRef.current) {
+                      void performCloudSyncForUser(userRef.current);
+                    }
+                  }}
                   onOpenDemo={() => setShowIntro(true)}
                   isActiveTab={isActive}
                 />

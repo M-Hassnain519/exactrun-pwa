@@ -1,13 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Award, CheckCircle2, ShieldAlert, Timer, X } from 'lucide-react';
-import { isRewardedAdsEnabled } from '../utils/adConfig';
+import {
+  Award,
+  CheckCircle2,
+  RefreshCw,
+  ShieldAlert,
+  Timer,
+  X,
+} from 'lucide-react';
+import {
+  hasNativeAdBridge,
+  isLiveAdNetworkConfigured,
+  isRewardedAdsEnabled,
+} from '../utils/adConfig';
 import {
   RewardedAdCompletionResult,
   RewardedAdSession,
   verifyAndCompleteRewardedAd,
 } from '../utils/adService';
-import AdsterraBanner300x250 from './AdsterraBanner300x250';
+import AdsterraBanner300x250, {
+  BannerFailureReason,
+  BannerStatus,
+} from './AdsterraBanner300x250';
 
 interface RewardedAdModalProps {
   session: RewardedAdSession;
@@ -17,6 +31,10 @@ interface RewardedAdModalProps {
   onCancelEarly: () => void;
 }
 
+function getNowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 export function RewardedAdModal({
   session,
   todayAdsWatched,
@@ -24,21 +42,48 @@ export function RewardedAdModal({
   onComplete,
   onCancelEarly,
 }: RewardedAdModalProps) {
-  const rafIdRef = useRef<number | null>(null);
+  const intervalIdRef = useRef<number | null>(null);
   const onCancelEarlyRef = useRef(onCancelEarly);
   useEffect(() => {
     onCancelEarlyRef.current = onCancelEarly;
   }, [onCancelEarly]);
 
+  const isLiveSdkConfigured =
+    isLiveAdNetworkConfigured() || hasNativeAdBridge();
+
   const [remainingMs, setRemainingMs] = useState<number>(() =>
     Math.max(
       0,
-      session.requiredWatchMs -
-        ((typeof performance !== 'undefined' ? performance.now() : Date.now()) -
-          session.startedAtPerfMs)
+      session.requiredWatchMs - (getNowMs() - session.startedAtPerfMs)
     )
   );
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [adStatus, setAdStatus] = useState<BannerStatus>('loading');
+  const [adFailureReason, setAdFailureReason] =
+    useState<BannerFailureReason>(null);
+  const [retryAttempt, setRetryAttempt] = useState<number>(0);
+
+  const handleBannerStatusChange = useCallback(
+    (nextStatus: BannerStatus, reason: BannerFailureReason) => {
+      setAdStatus(nextStatus);
+      setAdFailureReason(reason);
+    },
+    []
+  );
+
+  // Reset modal-local transient state whenever a new rewarded ad session starts.
+  useEffect(() => {
+    setRemainingMs(
+      Math.max(
+        0,
+        session.requiredWatchMs - (getNowMs() - session.startedAtPerfMs)
+      )
+    );
+    setClaimError(null);
+    setAdStatus('loading');
+    setAdFailureReason(null);
+    setRetryAttempt(0);
+  }, [session.sessionId, session.requiredWatchMs, session.startedAtPerfMs]);
 
   const canRender = Boolean(
     session &&
@@ -57,33 +102,30 @@ export function RewardedAdModal({
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
 
-    const stopRaf = () => {
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
+    const stopInterval = () => {
+      if (intervalIdRef.current !== null) {
+        window.clearInterval(intervalIdRef.current);
+        intervalIdRef.current = null;
       }
     };
 
-    const tick = () => {
-      const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const syncRemaining = () => {
       const nextRemaining = Math.max(
         0,
-        session.requiredWatchMs - (nowPerf - session.startedAtPerfMs)
+        session.requiredWatchMs - (getNowMs() - session.startedAtPerfMs)
       );
       setRemainingMs(nextRemaining);
-      if (nextRemaining > 0) {
-        rafIdRef.current = window.requestAnimationFrame(tick);
-      } else {
-        stopRaf();
+      if (nextRemaining <= 0) {
+        stopInterval();
       }
     };
 
-    rafIdRef.current = window.requestAnimationFrame(tick);
+    syncRemaining();
+    intervalIdRef.current = window.setInterval(syncRemaining, 250);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        stopRaf();
-        tick();
+        syncRemaining();
       }
     };
 
@@ -97,38 +139,99 @@ export function RewardedAdModal({
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      stopRaf();
+      stopInterval();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
     };
-  }, [canRender, session.requiredWatchMs, session.startedAtPerfMs]);
+  }, [
+    canRender,
+    session.sessionId,
+    session.requiredWatchMs,
+    session.startedAtPerfMs,
+  ]);
 
   const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
   const totalSec = Math.max(1, Math.round(session.requiredWatchMs / 1000));
   const progressPct = Math.min(
     100,
-    Math.max(0, ((session.requiredWatchMs - remainingMs) / session.requiredWatchMs) * 100)
+    Math.max(
+      0,
+      ((session.requiredWatchMs - remainingMs) / session.requiredWatchMs) * 100
+    )
   );
 
+  const handleRetryAd = () => {
+    setClaimError(null);
+    setAdStatus('loading');
+    setAdFailureReason(null);
+    setRetryAttempt((prev) => prev + 1);
+  };
+
   const handleClaim = () => {
-    if (!isCompleted) return;
-    const result = verifyAndCompleteRewardedAd(session, todayAdsWatched);
-    if (!result.completed) {
-      setClaimError(
-        result.reason === 'daily_limit_reached'
-          ? 'Daily rewarded ad limit reached.'
-          : 'Please wait for the ad timer to finish.'
-      );
+    const liveRemaining = Math.max(
+      0,
+      session.requiredWatchMs - (getNowMs() - session.startedAtPerfMs)
+    );
+    if (liveRemaining > 250) {
+      setRemainingMs(liveRemaining);
+      setClaimError('Please wait for the timer to reach 0s before claiming.');
       return;
     }
+
+    const result = verifyAndCompleteRewardedAd(session, todayAdsWatched);
+    if (!result.completed) {
+      if (result.reason === 'closed_early') {
+        setRemainingMs(
+          Math.max(
+            0,
+            session.requiredWatchMs - (getNowMs() - session.startedAtPerfMs)
+          )
+        );
+        setClaimError('Please wait for the timer to finish before claiming.');
+      } else if (result.reason === 'daily_limit_reached') {
+        setClaimError(
+          `Daily rewarded ad limit reached (${dailyMaxAds}/${dailyMaxAds}). Resets at midnight.`
+        );
+      } else {
+        setClaimError('This reward session is no longer valid. Please close and try again.');
+      }
+      return;
+    }
+
+    setClaimError(null);
     onComplete(result);
   };
 
   if (!canRender) {
     return null;
   }
+
+  const modeSubtitle = isLiveSdkConfigured
+    ? 'Live Rewarded Ad'
+    : 'Fallback Timer Mode';
+
+  const statusLine = (() => {
+    if (adStatus === 'loaded') {
+      return 'Ad loaded · Complete the timer to claim your bonus.';
+    }
+    if (adStatus === 'loading') {
+      return isLiveSdkConfigured
+        ? 'Loading ad · Fallback timer is running.'
+        : 'No live rewarded SDK configured · Checking display banner while timer runs.';
+    }
+    if (adFailureReason === 'offline') {
+      return 'Offline · Fallback timer active so you can still claim your bonus.';
+    }
+    if (adFailureReason === 'network_or_blocked') {
+      return 'Ad blocked or DNS/network error · Fallback timer active.';
+    }
+    if (!isLiveSdkConfigured) {
+      return 'No live SDK configured · Fallback timer active.';
+    }
+    return 'No ad fill available · Fallback timer active.';
+  })();
 
   const modalContent = (
     <div
@@ -145,7 +248,7 @@ export function RewardedAdModal({
               Rewarded Ad Bonus
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Sponsored Reward · +{session.rewardPoints} pts · Today {todayAdsWatched} / {dailyMaxAds}
+              {modeSubtitle} · +{session.rewardPoints} pts · Today {todayAdsWatched} / {dailyMaxAds}
             </p>
           </div>
 
@@ -161,9 +264,30 @@ export function RewardedAdModal({
 
         <div className="space-y-4 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0F172A]">
           {/* Fixed 300x250 Ad Slot (zero layout shift) */}
-          <AdsterraBanner300x250 enabled reserveSlot />
+          <div className="space-y-2">
+            <AdsterraBanner300x250
+              enabled
+              reserveSlot
+              retryAttempt={retryAttempt}
+              isLiveSdkConfigured={isLiveSdkConfigured}
+              onStatusChange={handleBannerStatusChange}
+            />
 
-          {/* Viewing Timer & Progress */}
+            {adStatus === 'failed' && !isCompleted && (
+              <div className="flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={handleRetryAd}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Retry Ad (keeps timer running)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Viewing / Fallback Timer & Progress */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
@@ -175,7 +299,9 @@ export function RewardedAdModal({
                 <span>
                   {isCompleted
                     ? `Completed (${totalSec}s)`
-                    : `Viewing ad (${totalSec}s)`}
+                    : adStatus === 'loaded'
+                      ? `Viewing ad (${totalSec}s)`
+                      : `Fallback timer (${totalSec}s)`}
                 </span>
               </span>
               <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
@@ -194,6 +320,9 @@ export function RewardedAdModal({
               {isCompleted
                 ? `Tap Claim below to add +${session.rewardPoints} bonus points to Total & Weekly Points.`
                 : `Keep this window open for ${remainingSec}s to unlock +${session.rewardPoints} bonus points.`}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {statusLine}
             </p>
           </div>
 

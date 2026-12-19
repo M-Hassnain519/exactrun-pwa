@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Gift, Tv } from 'lucide-react';
 import {
+  AD_CONFIG,
+  hasNativeAdBridge,
   isLiveAdNetworkConfigured,
   isRewardedAdsEnabled,
 } from '../utils/adConfig';
@@ -51,7 +53,7 @@ export function RewardedAdCard({
     100,
     Math.round((todayAdsWatched / MAX_REWARDED_ADS_PER_DAY) * 100)
   );
-  const liveAdsConfigured = isLiveAdNetworkConfigured();
+  const liveAdsConfigured = isLiveAdNetworkConfigured() || hasNativeAdBridge();
 
   const handleStartRewardedAd = async () => {
     setAdFeedback(null);
@@ -109,7 +111,17 @@ export function RewardedAdCard({
     if (!result.completed) {
       setAdFeedback({
         type: 'info',
-        text: 'Ad closed early — 0 points awarded.',
+        text:
+          result.reason === 'daily_limit_reached'
+            ? `Daily limit of ${MAX_REWARDED_ADS_PER_DAY} rewarded ads reached. Resets at midnight.`
+            : 'Ad closed early — 0 points awarded.',
+      });
+      return;
+    }
+    if (todayAdsWatched >= MAX_REWARDED_ADS_PER_DAY) {
+      setAdFeedback({
+        type: 'info',
+        text: `Daily limit of ${MAX_REWARDED_ADS_PER_DAY} rewarded ads reached. Resets at midnight.`,
       });
       return;
     }
@@ -190,7 +202,9 @@ export function RewardedAdCard({
                     adsRemainingToday === 1 ? 'reward' : 'rewards'
                   } left today · Resets at midnight`}
             </span>
-            {!liveAdsConfigured && <span>Sponsored 300×250 reward</span>}
+            {!liveAdsConfigured && (
+              <span>{AD_CONFIG.previewDurationSec}s fallback timer reward</span>
+            )}
           </div>
 
           {adFeedback && (
