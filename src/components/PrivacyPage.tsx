@@ -1,7 +1,7 @@
 export function PrivacyPage() {
   return (
-    <div className="min-h-screen bg-[#F8FAFC] px-4 py-8 text-slate-900 dark:bg-[#0B111E] dark:text-slate-100 sm:py-12">
-      <main className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs sm:p-8 dark:border-slate-800 dark:bg-[#11192B]">
+    <div className="min-h-screen bg-[#F4F8F6] px-4 py-8 text-slate-900 dark:bg-[#07120F] dark:text-[#F4FAF7] sm:py-12">
+      <main className="mx-auto max-w-2xl rounded-2xl border border-[#DCE7E2] bg-white p-6 shadow-2xs sm:p-8 dark:border-[#1A352C] dark:bg-[#0D1E19]">
         <a
           href="/"
           className="inline-flex items-center text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400"

@@ -5,9 +5,9 @@ const THEME_STORAGE_KEY = 'exactrun_theme_v1';
 export function loadTheme(): AppTheme {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    return raw === 'dark' ? 'dark' : 'light';
+    return raw === 'light' ? 'light' : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
@@ -26,6 +26,6 @@ export function applyTheme(theme: AppTheme): void {
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'dark' ? '#0B111E' : '#F8FAFC');
+    metaTheme.setAttribute('content', theme === 'dark' ? '#07120F' : '#F4F8F6');
   }
 }

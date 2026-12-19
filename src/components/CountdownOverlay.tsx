@@ -138,7 +138,7 @@ export function CountdownOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-[#F8FAFC]/96 px-5 py-8 backdrop-blur-md dark:bg-[#0B111E]/96"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-[#F4F8F6]/96 px-5 py-8 backdrop-blur-md dark:bg-[#07120F]/96"
       role="dialog"
       aria-modal="true"
       aria-label="Pre-run GPS countdown"

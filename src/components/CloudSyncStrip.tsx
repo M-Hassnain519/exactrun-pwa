@@ -40,7 +40,7 @@ export function CloudSyncStrip({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DCE7E2] bg-white px-4 py-2.5 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
         <div className="flex min-w-0 items-center gap-2.5 text-xs">
           <Cloud
             className={`h-4 w-4 shrink-0 ${

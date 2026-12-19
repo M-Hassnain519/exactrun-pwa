@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { Moon, Sun } from 'lucide-react';
 import { auth } from './firebase';
 import {
   AppScreen,
@@ -130,6 +131,7 @@ import { LiveRunScreen } from './components/LiveRunScreen';
 import { ProfileScreen } from './components/ProfileScreen';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { RanksScreen } from './components/RanksScreen';
+import { RunSettingsModal } from './components/RunSettingsModal';
 import { RunSummaryScreen } from './components/RunSummaryScreen';
 import { ScreenAwakeNoticeModal } from './components/ScreenAwakeNoticeModal';
 import { SplitBanner } from './components/SplitBanner';
@@ -208,6 +210,7 @@ export default function App() {
   const [showScreenNotice, setShowScreenNotice] = useState<boolean>(
     () => !restoredSession
   );
+  const [showRunSettingsModal, setShowRunSettingsModal] = useState(false);
 
   // Optional Firebase Auth & Cloud Sync state
   const [authReady, setAuthReady] = useState(false);
@@ -2319,14 +2322,59 @@ export default function App() {
       ? 'profile'
       : 'calibration';
 
+  const headerGpsBadge = (() => {
+    if (signalQuality === 'strong' || signalQuality === 'good') {
+      return {
+        label: 'GPS Ready',
+        cls: 'border-emerald-600/25 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300',
+        dotCls: 'bg-emerald-600 dark:bg-emerald-400',
+      };
+    }
+    if (signalQuality === 'weak') {
+      return {
+        label: 'GPS Weak',
+        cls: 'border-amber-500/30 bg-amber-50 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
+        dotCls: 'bg-amber-500 dark:bg-amber-400',
+      };
+    }
+    if (signalQuality === 'denied' || signalQuality === 'unavailable') {
+      return {
+        label: 'GPS Off',
+        cls: 'border-rose-500/30 bg-rose-50 text-rose-700 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-300',
+        dotCls: 'bg-rose-500 dark:bg-rose-400',
+      };
+    }
+    return {
+      label: 'GPS Acquiring',
+      cls: 'border-emerald-600/20 bg-emerald-50/80 text-emerald-800 dark:border-emerald-500/25 dark:bg-[#0D1E19] dark:text-emerald-200',
+      dotCls: 'bg-emerald-500/80 dark:bg-emerald-400/80',
+    };
+  })();
+
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] text-slate-900 dark:bg-[#080E1A] dark:text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-[#F4F8F6] text-slate-900 dark:bg-[#07120F] dark:text-[#F4FAF7]">
       {showIntro && (
         <IntroWalkthrough theme={theme} onDismiss={handleDismissIntro} />
       )}
 
       {showScreenNotice && screen !== 'live' && (
         <ScreenAwakeNoticeModal onDismiss={() => setShowScreenNotice(false)} />
+      )}
+
+      {showRunSettingsModal && screen !== 'live' && (
+        <RunSettingsModal
+          countdownSec={countdownSec}
+          onSelectCountdownSec={handleSelectCountdownSec}
+          autoPauseEnabled={autoPauseEnabled}
+          onToggleAutoPause={handleToggleAutoPauseEnabled}
+          voiceAlertsEnabled={voiceAlertsEnabled}
+          onToggleVoiceAlerts={handleToggleVoiceAlerts}
+          splitAlertInterval={splitAlertInterval}
+          onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
+          splitAlertCueMode={splitAlertCueMode}
+          onSelectSplitAlertCueMode={handleSelectSplitAlertCueMode}
+          onClose={() => setShowRunSettingsModal(false)}
+        />
       )}
 
       {countdownSession && (
@@ -2351,7 +2399,7 @@ export default function App() {
       />
 
       {/* Compact Top App Bar (Primary navigation lives in the fixed bottom bar) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/90 backdrop-blur-md dark:border-slate-800/90 dark:bg-[#080E1A]/90">
+      <header className="sticky top-0 z-30 border-b border-[#DCE7E2] bg-white/90 backdrop-blur-md dark:border-[#1A352C] dark:bg-[#07120F]/92">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 sm:py-3">
           <button
             type="button"
@@ -2359,7 +2407,7 @@ export default function App() {
               if (screen !== 'live') setScreen('calibration');
             }}
             aria-label="ExactRun Home"
-            className="flex items-center rounded-lg py-0.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-600"
+            className="flex items-center rounded-lg py-0.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-500"
           >
             <BrandLogo theme={theme} size="md" />
           </button>
@@ -2372,20 +2420,64 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleTogglePause}
-                className="min-h-[40px] rounded-full border border-slate-200 bg-slate-100 px-4 py-1.5 text-xs font-bold text-slate-900 transition-colors hover:bg-slate-200 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className="min-h-[40px] rounded-full border border-[#DCE7E2] bg-[#EFF5F2] px-4 py-1.5 text-xs font-bold text-slate-900 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#F4FAF7] dark:hover:bg-[#132922]"
               >
                 {isPaused ? 'Resume' : 'Pause'}
               </button>
             </div>
           ) : screen === 'summary' ? (
-            <button
-              type="button"
-              onClick={() => setScreen('history')}
-              className="min-h-[38px] rounded-full border border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              All Runs
-            </button>
-          ) : null}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScreen('history')}
+                className="min-h-[38px] rounded-full border border-[#DCE7E2] bg-[#EFF5F2] px-4 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#F4FAF7] dark:hover:bg-[#132922]"
+              >
+                All Runs
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE7E2] bg-white text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-500 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#CBE0D8] dark:hover:border-emerald-500/50 dark:hover:text-emerald-300"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-[18px] w-[18px]" />
+                ) : (
+                  <Moon className="h-[18px] w-[18px]" />
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={requestInitialOrRetryGps}
+                title="Check or refresh GPS signal"
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-500 ${headerGpsBadge.cls}`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${headerGpsBadge.dotCls}`}
+                  aria-hidden="true"
+                />
+                <span>{headerGpsBadge.label}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE7E2] bg-white text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-500 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#CBE0D8] dark:hover:border-emerald-500/50 dark:hover:text-emerald-300"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-[18px] w-[18px]" />
+                ) : (
+                  <Moon className="h-[18px] w-[18px]" />
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -2463,6 +2555,16 @@ export default function App() {
                     onSelectGoalConfig={handleSelectGoalConfig}
                     currentStreak={gamification.currentStreak}
                     todayQualifiedStreak={gamification.todayQualifiedStreak}
+                    totalDistanceKm={aggregateStats.totalDistanceKm}
+                    totalRuns={aggregateStats.totalRuns}
+                    longestRunKm={aggregateStats.longestRunKm}
+                    countdownSec={countdownSec}
+                    autoPauseEnabled={autoPauseEnabled}
+                    voiceAlertsEnabled={voiceAlertsEnabled}
+                    splitAlertInterval={splitAlertInterval}
+                    splitAlertCueMode={splitAlertCueMode}
+                    onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
+                    onOpenRunSettings={() => setShowRunSettingsModal(true)}
                     streakFreezeEnabled={streakProtection.freezeEnabled}
                     streakFreezeUsedThisWeek={streakFreezeSummary.freezeUsedThisWeek}
                     streakWarningDismissed={
@@ -2531,18 +2633,6 @@ export default function App() {
                   streakFreezeRestDayKey={streakFreezeSummary.freezeRestDayKey}
                   onToggleStreakFreeze={handleToggleStreakFreeze}
                   onRewardedAdClaimed={handleRewardedAdClaimed}
-                  theme={theme}
-                  onChangeTheme={handleChangeTheme}
-                  countdownSec={countdownSec}
-                  onSelectCountdownSec={handleSelectCountdownSec}
-                  autoPauseEnabled={autoPauseEnabled}
-                  onToggleAutoPause={handleToggleAutoPauseEnabled}
-                  voiceAlertsEnabled={voiceAlertsEnabled}
-                  onToggleVoiceAlerts={handleToggleVoiceAlerts}
-                  splitAlertInterval={splitAlertInterval}
-                  onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
-                  splitAlertCueMode={splitAlertCueMode}
-                  onSelectSplitAlertCueMode={handleSelectSplitAlertCueMode}
                   authReady={authReady}
                   user={user}
                   isSyncing={isSyncing}

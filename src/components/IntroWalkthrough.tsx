@@ -58,7 +58,7 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col justify-between bg-[#F8FAFC]/98 px-5 py-6 backdrop-blur-md sm:px-10 sm:py-8 dark:bg-[#0B111E]/98"
+      className="fixed inset-0 z-[9999] flex flex-col justify-between bg-[#F4F8F6]/98 px-5 py-6 backdrop-blur-md sm:px-10 sm:py-8 dark:bg-[#07120F]/98"
       role="dialog"
       aria-modal="true"
       aria-label="ExactRun quick guide"

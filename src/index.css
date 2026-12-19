@@ -12,8 +12,8 @@
   body,
   #root {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #f4f8f6;
+    color: #0b1f18;
     overflow-x: hidden;
     max-width: 100%;
     touch-action: pan-y;
@@ -23,8 +23,8 @@
   html.dark,
   .dark body,
   .dark #root {
-    background-color: #080e1a;
-    color: #f1f5f9;
+    background-color: #07120f;
+    color: #f4faf7;
   }
 
   button,
@@ -53,39 +53,39 @@
 }
 
 .dark .exactrun-map .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(94%) contrast(92%) saturate(0.82);
+  filter: invert(100%) hue-rotate(155deg) brightness(90%) contrast(95%) saturate(0.75);
 }
 
 .exactrun-map .leaflet-container {
   position: relative;
   z-index: 1;
-  background-color: #e2e8f0;
+  background-color: #e4ede8;
   font-family: var(--font-sans);
   touch-action: none;
 }
 
 .dark .exactrun-map .leaflet-container {
-  background-color: #0f172a;
+  background-color: #091612;
 }
 
 .exactrun-map .leaflet-control-attribution {
-  background: rgba(248, 250, 252, 0.85) !important;
-  color: #64748b !important;
+  background: rgba(244, 248, 246, 0.88) !important;
+  color: #4b635a !important;
   font-size: 10px !important;
   border-top-left-radius: 6px;
 }
 
 .dark .exactrun-map .leaflet-control-attribution {
-  background: rgba(15, 23, 42, 0.85) !important;
-  color: #94a3b8 !important;
+  background: rgba(7, 18, 15, 0.86) !important;
+  color: #8fa89f !important;
 }
 
 .exactrun-map .leaflet-control-attribution a {
-  color: #475569 !important;
+  color: #2f4940 !important;
 }
 
 .dark .exactrun-map .leaflet-control-attribution a {
-  color: #cbd5e1 !important;
+  color: #b7cec5 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

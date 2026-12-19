@@ -39,9 +39,9 @@ export function PrivacyTermsModal({ onClose }: PrivacyTermsModalProps) {
         }
       }}
     >
-      <div className="relative z-[1] flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
+      <div className="relative z-[1] flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-[#FFFFFF] px-5 py-4 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-[#FFFFFF] px-5 py-4 dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="flex items-center gap-2.5">
             <FileText className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <div>
@@ -65,7 +65,7 @@ export function PrivacyTermsModal({ onClose }: PrivacyTermsModalProps) {
         </div>
 
         {/* Scrollable Policy Body */}
-        <div className="space-y-5 overflow-y-auto overscroll-contain bg-[#FFFFFF] px-5 py-5 text-sm leading-relaxed text-slate-600 sm:px-6 dark:bg-[#0F172A] dark:text-slate-300">
+        <div className="space-y-5 overflow-y-auto overscroll-contain bg-[#FFFFFF] px-5 py-5 text-sm leading-relaxed text-slate-600 sm:px-6 dark:bg-[#0D1E19] dark:text-slate-300">
           <section className="space-y-1.5">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               1. GPS Location Data &amp; Activity Tracking
@@ -119,7 +119,7 @@ export function PrivacyTermsModal({ onClose }: PrivacyTermsModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-[#FFFFFF] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-[#FFFFFF] px-5 py-3.5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
             <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <span>GPS routes stay private to your account</span>

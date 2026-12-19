@@ -2,14 +2,10 @@ import { useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Check,
-  ChevronRight,
   FileText,
   Flame,
-  Moon,
   PlayCircle,
   ShieldCheck,
-  SlidersHorizontal,
-  Sun,
 } from 'lucide-react';
 import {
   GamificationState,
@@ -17,11 +13,6 @@ import {
   RunnerProfile,
 } from '../types/run';
 import { RewardedAdCompletionResult } from '../utils/adService';
-import {
-  CountdownDuration,
-  SplitAlertCueMode,
-  SplitAlertInterval,
-} from '../utils/feedback';
 import { PersonalBestSummary } from '../utils/personalBests';
 import {
   calculateBMI,
@@ -29,13 +20,11 @@ import {
   cmToFeetInches,
   feetInchesToCm,
 } from '../utils/profile';
-import { AppTheme } from '../utils/theme';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
-import { RunSettingsModal } from './RunSettingsModal';
 
 interface ProfileScreenProps {
   profile: RunnerProfile;
@@ -47,18 +36,6 @@ interface ProfileScreenProps {
   streakFreezeRestDayKey: string | null;
   onToggleStreakFreeze: () => void;
   onRewardedAdClaimed: (result: RewardedAdCompletionResult) => void;
-  theme: AppTheme;
-  onChangeTheme: (theme: AppTheme) => void;
-  countdownSec: CountdownDuration;
-  onSelectCountdownSec: (sec: CountdownDuration) => void;
-  autoPauseEnabled: boolean;
-  onToggleAutoPause: () => void;
-  voiceAlertsEnabled: boolean;
-  onToggleVoiceAlerts: () => void;
-  splitAlertInterval: SplitAlertInterval;
-  onSelectSplitAlertInterval: (interval: SplitAlertInterval) => void;
-  splitAlertCueMode: SplitAlertCueMode;
-  onSelectSplitAlertCueMode: (mode: SplitAlertCueMode) => void;
   authReady: boolean;
   user: User | null;
   isSyncing: boolean;
@@ -88,18 +65,6 @@ export function ProfileScreen({
   streakFreezeRestDayKey,
   onToggleStreakFreeze,
   onRewardedAdClaimed,
-  theme,
-  onChangeTheme,
-  countdownSec,
-  onSelectCountdownSec,
-  autoPauseEnabled,
-  onToggleAutoPause,
-  voiceAlertsEnabled,
-  onToggleVoiceAlerts,
-  splitAlertInterval,
-  onSelectSplitAlertInterval,
-  splitAlertCueMode,
-  onSelectSplitAlertCueMode,
   authReady,
   user,
   isSyncing,
@@ -129,22 +94,7 @@ export function ProfileScreen({
   const [gender, setGender] = useState<RunnerGender>(profile.gender);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showPrivacyTerms, setShowPrivacyTerms] = useState(false);
-  const [showRunSettings, setShowRunSettings] = useState(false);
   const [isRewardModalOpen, setIsRewardModalOpen] = useState(false);
-
-  const cueLabel =
-    splitAlertCueMode === 'voice'
-      ? 'Voice'
-      : splitAlertCueMode === 'beep_vibrate'
-      ? 'Beep + Vibrate'
-      : 'Vibrate';
-  const runSettingsSummary = [
-    countdownSec === 0 ? 'No countdown' : `${countdownSec}s countdown`,
-    autoPauseEnabled ? 'Auto-Pause On' : 'Auto-Pause Off',
-    voiceAlertsEnabled
-      ? `${splitAlertInterval === '500m' ? '500m' : '1 km'} ${cueLabel}`
-      : 'Alerts Off',
-  ].join(' · ');
 
   const liveWeight = Math.min(
     350,
@@ -212,7 +162,7 @@ export function ProfileScreen({
           Runner Profile
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Used for live BMI, calorie estimates, and app appearance.
+          Used for live BMI and calorie estimates.
         </p>
       </div>
 
@@ -228,79 +178,10 @@ export function ProfileScreen({
         onSyncNow={onSyncNow}
       />
 
-      {/* App Theme Switch (Light default / Dark) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs sm:px-5 dark:border-slate-800/90 dark:bg-[#11192B]">
-        <div>
-          <div className="text-sm font-semibold text-slate-900 dark:text-white">
-            App Theme
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Applies across the app and Share Run Cards.
-          </p>
-        </div>
-        <div
-          className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
-          role="group"
-          aria-label="App Theme"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeTheme('light')}
-            aria-pressed={theme === 'light'}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              theme === 'light'
-                ? 'bg-emerald-600 text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            <Sun className="h-3.5 w-3.5" />
-            <span>Light</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeTheme('dark')}
-            aria-pressed={theme === 'dark'}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              theme === 'dark'
-                ? 'bg-emerald-500 text-slate-950 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            <Moon className="h-3.5 w-3.5" />
-            <span>Dark</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Run Settings Launcher */}
-      <button
-        type="button"
-        onClick={() => setShowRunSettings(true)}
-        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 text-left shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:px-5 dark:border-slate-800/90 dark:bg-[#11192B] dark:hover:bg-slate-800/60"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-            <SlidersHorizontal className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-slate-900 dark:text-white">
-              Run Settings
-            </div>
-            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              {runSettingsSummary}
-            </p>
-          </div>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-          <span>Edit</span>
-          <ChevronRight className="h-4 w-4" />
-        </span>
-      </button>
-
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         <form
           onSubmit={handleSubmit}
-          className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7 dark:border-slate-800/90 dark:bg-[#11192B]"
+          className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7 dark:border-[#1A352C] dark:bg-[#0D1E19]"
         >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -468,7 +349,7 @@ export function ProfileScreen({
         </form>
 
         {/* Live BMI & Calorie Estimate Card */}
-        <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div>
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Body Mass Index (BMI)
@@ -525,7 +406,7 @@ export function ProfileScreen({
       {/* Streak Protection Card */}
       <section
         aria-label="Streak protection"
-        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 dark:border-slate-800/90 dark:bg-[#11192B]"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 dark:border-[#1A352C] dark:bg-[#0D1E19]"
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
@@ -593,22 +474,6 @@ export function ProfileScreen({
           <span>Privacy Policy &amp; Terms</span>
         </button>
       </footer>
-
-      {showRunSettings && (
-        <RunSettingsModal
-          countdownSec={countdownSec}
-          onSelectCountdownSec={onSelectCountdownSec}
-          autoPauseEnabled={autoPauseEnabled}
-          onToggleAutoPause={onToggleAutoPause}
-          voiceAlertsEnabled={voiceAlertsEnabled}
-          onToggleVoiceAlerts={onToggleVoiceAlerts}
-          splitAlertInterval={splitAlertInterval}
-          onSelectSplitAlertInterval={onSelectSplitAlertInterval}
-          splitAlertCueMode={splitAlertCueMode}
-          onSelectSplitAlertCueMode={onSelectSplitAlertCueMode}
-          onClose={() => setShowRunSettings(false)}
-        />
-      )}
 
       {showPrivacyTerms && (
         <PrivacyTermsModal onClose={() => setShowPrivacyTerms(false)} />

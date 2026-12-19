@@ -48,15 +48,15 @@ export function PersonalBestsSection({
   return (
     <section
       aria-label="Personal Bests"
-      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 dark:border-slate-800/90 dark:bg-[#11192B]"
+      className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs sm:p-5 dark:border-[#1A352C] dark:bg-[#0D1E19]"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-white">
+          <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-[#F4FAF7]">
             Personal Bests
           </h2>
           {!compact && (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-[#8FA89F]">
               Automatically tracked across all recorded runs.
             </p>
           )}
@@ -69,9 +69,9 @@ export function PersonalBestsSection({
           return (
             <div
               key={item.label}
-              className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60"
+              className="rounded-xl border border-[#DCE7E2] bg-[#F4F8F6] p-3 dark:border-[#1A352C] dark:bg-[#091612]"
             >
-              <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#8FA89F]">
                 <span className="truncate">{item.label}</span>
                 <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
               </div>

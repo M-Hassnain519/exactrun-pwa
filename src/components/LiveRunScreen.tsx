@@ -85,7 +85,7 @@ export function LiveRunScreen({
   return (
     <div className="space-y-5">
       {/* Compact top telemetry bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-2.5 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-2.5 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
         <SignalIndicator
           quality={signalQuality}
           accuracyMeters={accuracyMeters}
@@ -166,7 +166,7 @@ export function LiveRunScreen({
 
       {/* Distraction-free live metrics & map */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
-        <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_12px_32px_-16px_rgba(16,185,129,0.2)]">
+        <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_12px_32px_-16px_rgba(16,185,129,0.2)]">
           {/* Core Anchor: Exact Distance */}
           <div className="border-b border-slate-100 pb-5 dark:border-slate-800">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -346,7 +346,7 @@ export function LiveRunScreen({
           />
 
           {(splits500m.length > 0 || splits.length > 0) && (
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   {splitInterval === '500m' ? '500m Splits' : '1 km Splits'}

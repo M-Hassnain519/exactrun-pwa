@@ -128,7 +128,7 @@ export function HistoryScreen({
 
       {/* Aggregate KPI strip */}
       <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
+        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Distance</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-emerald-700 sm:text-3xl dark:text-emerald-400">
@@ -138,14 +138,14 @@ export function HistoryScreen({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Runs</div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
             {stats.totalRuns}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Longest Run</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -161,7 +161,7 @@ export function HistoryScreen({
 
       {/* Run log list */}
       {runs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white px-6 py-14 text-center shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-[#DCE7E2] bg-white px-6 py-14 text-center shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">No saved runs yet</h2>
           <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
             Record your first run on the Run tab to see it saved here.
@@ -169,13 +169,13 @@ export function HistoryScreen({
           <button
             type="button"
             onClick={onGoToTrack}
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#04140F] dark:hover:bg-emerald-400"
           >
             Start Running
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:divide-slate-800 dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="divide-y divide-[#E7EFEA] overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xs dark:divide-[#1A352C] dark:border-[#1A352C] dark:bg-[#0D1E19]">
           {runs.map((run) => {
             const dateStr = new Date(run.dateIso).toLocaleDateString(undefined, {
               month: 'short',
@@ -285,7 +285,7 @@ export function HistoryScreen({
                 }
               }}
             >
-              <div className="relative z-[1] flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
+              <div className="relative z-[1] flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
                 <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
                   <div className="flex items-center gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">

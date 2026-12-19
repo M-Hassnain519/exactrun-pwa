@@ -243,7 +243,7 @@ export function RanksScreen({
       {/* Primary Hero Card: Current Tier, Points, Streak & Weekly Progress */}
       <section
         aria-label="Current rank, points, and daily streak"
-        className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]"
+        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
           <div className="flex items-center gap-3.5">
@@ -412,7 +412,7 @@ export function RanksScreen({
       {/* 9-Tier Rank Progression Ladder */}
       <section
         aria-label="9-tier weekly rank ladder"
-        className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800/90 dark:bg-[#11192B]"
+        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
       >
         <div className="border-b border-slate-100 pb-3.5 dark:border-slate-800">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -483,7 +483,7 @@ export function RanksScreen({
       {/* Leaderboard Unlock Progress OR Unlocked Standings */}
       <section
         aria-label="Leaderboard"
-        className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800/90 dark:bg-[#11192B]"
+        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
       >
         {!gamification.leaderboardUnlocked ? (
           <div className="space-y-4">

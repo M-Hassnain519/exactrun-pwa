@@ -145,7 +145,7 @@ export function RewardedAdCard({
     <>
       <section
         aria-label="Earn bonus points with rewarded ads"
-        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">

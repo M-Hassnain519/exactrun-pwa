@@ -258,7 +258,7 @@ export function RunSummaryScreen({
 
       {/* Four crisp stat cards with inline distance adjustment */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Distance</span>
             {!editingDistance && (
@@ -335,14 +335,14 @@ export function RunSummaryScreen({
           )}
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Time</div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
             {formatDuration(movingSec)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Avg Pace</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -352,7 +352,7 @@ export function RunSummaryScreen({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Calories</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
@@ -364,7 +364,7 @@ export function RunSummaryScreen({
       </div>
 
       {/* 500m / 1 km Split Breakdown */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800/90 dark:bg-[#11192B]">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
             {splitMode === '500m' ? '500m Splits' : '1 km Splits'}

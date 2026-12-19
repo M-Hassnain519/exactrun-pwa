@@ -84,9 +84,9 @@ export function RunSettingsModal({
         }
       }}
     >
-      <div className="relative z-[1] flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
+      <div className="relative z-[1] flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-white px-5 py-4 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#DCE7E2] bg-white px-5 py-4 dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <div className="flex items-center gap-2.5">
             <SlidersHorizontal className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <div>
@@ -246,11 +246,11 @@ export function RunSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 justify-end border-t border-slate-100 bg-slate-50/70 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="flex shrink-0 justify-end border-t border-[#DCE7E2] bg-[#F4F8F6] px-5 py-3.5 dark:border-[#1A352C] dark:bg-[#091612]">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-emerald-600 px-6 text-sm font-bold text-white transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-emerald-600 px-6 text-sm font-bold text-white transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#04140F] dark:hover:bg-emerald-400"
           >
             Done
           </button>

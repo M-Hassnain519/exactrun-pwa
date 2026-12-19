@@ -1107,8 +1107,8 @@ export function ShareCardModal({
         }
       }}
     >
-      <div className="relative z-[1] flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-[#FFFFFF] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0F172A]">
+      <div className="relative z-[1] flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-[#FFFFFF] px-5 py-3.5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
             Share Run Card
           </h2>
@@ -1122,7 +1122,7 @@ export function ShareCardModal({
           </button>
         </div>
 
-        <div className="space-y-3.5 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0F172A]">
+        <div className="space-y-3.5 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0D1E19]">
           {/* Export Aspect Ratio Selector: 9:16 Story & 1:1 Square */}
           <div
             className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"

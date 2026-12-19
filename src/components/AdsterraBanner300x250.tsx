@@ -270,7 +270,7 @@ export default function AdsterraBanner300x250({
 
     return (
       <div className="flex w-full items-center justify-center">
-        <div className="relative flex h-[250px] w-[300px] max-w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+        <div className="relative flex h-[250px] w-[300px] max-w-full items-center justify-center overflow-hidden rounded-xl border border-[#DCE7E2] bg-[#F4F8F6] dark:border-[#1A352C] dark:bg-[#091612]">
           {status !== 'loaded' && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
