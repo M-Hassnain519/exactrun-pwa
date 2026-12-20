@@ -6,7 +6,16 @@ const SYNC_QUEUE_KEY = 'exactrun_sync_queue_v1';
 const IDB_NAME = 'exactrun_db_v1';
 const IDB_STORE = 'runs';
 
-export type PendingSyncOp =
+export interface SyncOpDiagnostics {
+  attempts?: number;
+  lastError?: string;
+  lastErrorCode?: string;
+  lastErrorKind?: string;
+  lastAttemptAtMs?: number;
+  quarantined?: boolean;
+}
+
+export type PendingSyncOp = (
   | {
       id: string;
       type: 'upsertRun';
@@ -34,7 +43,9 @@ export type PendingSyncOp =
       type: 'deleteRun';
       runId: string;
       createdAtMs: number;
-    };
+    }
+) &
+  SyncOpDiagnostics;
 
 function openRunsDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
@@ -296,6 +307,56 @@ export function enqueueSyncOp(op: PendingSyncOp): PendingSyncOp[] {
 
 export function removeSyncOp(opId: string): PendingSyncOp[] {
   const next = loadPendingSyncOps().filter((item) => item.id !== opId);
+  try {
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage error
+  }
+  return next;
+}
+
+export function removeSyncOpsForRun(
+  runId: string,
+  type?: PendingSyncOp['type']
+): PendingSyncOp[] {
+  const next = loadPendingSyncOps().filter((item) => {
+    if (item.runId !== runId) return true;
+    return type ? item.type !== type : false;
+  });
+  try {
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage error
+  }
+  return next;
+}
+
+export const MAX_TRANSIENT_SYNC_ATTEMPTS = 5;
+
+export function recordSyncOpFailure(
+  opId: string,
+  failure: {
+    message: string;
+    code: string;
+    kind: string;
+    isRetryable: boolean;
+  }
+): PendingSyncOp[] {
+  const nowMs = Date.now();
+  const next = loadPendingSyncOps().map((item) => {
+    if (item.id !== opId) return item;
+    const attempts = (item.attempts ?? 0) + 1;
+    const quarantined = !failure.isRetryable || attempts >= MAX_TRANSIENT_SYNC_ATTEMPTS;
+    return {
+      ...item,
+      attempts,
+      lastError: failure.message.slice(0, 240),
+      lastErrorCode: failure.code.slice(0, 64),
+      lastErrorKind: failure.kind.slice(0, 32),
+      lastAttemptAtMs: nowMs,
+      quarantined,
+    };
+  });
   try {
     localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next));
   } catch {

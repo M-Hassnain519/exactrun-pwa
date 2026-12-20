@@ -15,6 +15,7 @@ export interface SavedPositionSnapshot {
 
 export interface ActiveRunSessionSnapshot {
   version: 1;
+  sessionId?: string;
   savedAtMs: number;
   runStartIso: string;
   runStartMs?: number;
@@ -48,10 +49,13 @@ function parseSavedPosition(raw: unknown): SavedPositionSnapshot | null {
   if (
     typeof candidate.lat !== 'number' ||
     !Number.isFinite(candidate.lat) ||
+    Math.abs(candidate.lat) > 90 ||
     typeof candidate.lng !== 'number' ||
     !Number.isFinite(candidate.lng) ||
+    Math.abs(candidate.lng) > 180 ||
     typeof candidate.accuracy !== 'number' ||
     !Number.isFinite(candidate.accuracy) ||
+    candidate.accuracy <= 0 ||
     typeof candidate.timestamp !== 'number' ||
     !Number.isFinite(candidate.timestamp)
   ) {
@@ -65,11 +69,56 @@ function parseSavedPosition(raw: unknown): SavedPositionSnapshot | null {
   };
 }
 
-export function saveActiveRunSession(snapshot: ActiveRunSessionSnapshot): void {
+function sanitizeSplitList(raw: unknown): SplitRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is SplitRecord => {
+    if (!item || typeof item !== 'object') return false;
+    const s = item as Partial<SplitRecord>;
+    return (
+      typeof s.kmIndex === 'number' &&
+      Number.isFinite(s.kmIndex) &&
+      s.kmIndex >= 1 &&
+      typeof s.splitDurationSec === 'number' &&
+      Number.isFinite(s.splitDurationSec) &&
+      s.splitDurationSec > 0 &&
+      typeof s.cumulativeDurationSec === 'number' &&
+      Number.isFinite(s.cumulativeDurationSec) &&
+      s.cumulativeDurationSec > 0 &&
+      typeof s.paceSecPerKm === 'number' &&
+      Number.isFinite(s.paceSecPerKm) &&
+      s.paceSecPerKm > 0
+    );
+  });
+}
+
+function isValidProcessorSnapshot(raw: unknown): raw is AntiDriftSnapshot {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as Partial<AntiDriftSnapshot>;
+  return (
+    typeof p.totalDistanceMeters === 'number' &&
+    Number.isFinite(p.totalDistanceMeters) &&
+    p.totalDistanceMeters >= 0 &&
+    Array.isArray(p.acceptedRoute) &&
+    Boolean(p.kalman && typeof p.kalman === 'object')
+  );
+}
+
+export function saveActiveRunSession(snapshot: ActiveRunSessionSnapshot): boolean {
   try {
     localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(snapshot));
+    return true;
   } catch {
-    // Ignore storage quota errors
+    // Quota fallback: drop optional elevation array to keep route, distance, time, and splits safe
+    try {
+      const compact: ActiveRunSessionSnapshot = {
+        ...snapshot,
+        routeElevations: undefined,
+      };
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(compact));
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -84,18 +133,27 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
       typeof parsed.savedAtMs !== 'number' ||
       !Number.isFinite(parsed.savedAtMs) ||
       Date.now() - parsed.savedAtMs > MAX_SESSION_AGE_MS ||
+      parsed.savedAtMs > Date.now() + 60_000 ||
       typeof parsed.accumulatedActiveMs !== 'number' ||
       !Number.isFinite(parsed.accumulatedActiveMs) ||
-      !parsed.processor
+      parsed.accumulatedActiveMs < 0 ||
+      !isValidProcessorSnapshot(parsed.processor)
     ) {
       localStorage.removeItem(ACTIVE_SESSION_KEY);
       return null;
     }
 
     const fallbackStartMs =
-      typeof parsed.runStartIso === 'string' && Number.isFinite(new Date(parsed.runStartIso).getTime())
+      typeof parsed.runStartIso === 'string' &&
+      Number.isFinite(new Date(parsed.runStartIso).getTime())
         ? new Date(parsed.runStartIso).getTime()
         : parsed.savedAtMs;
+
+    const rawStartMs =
+      typeof parsed.runStartMs === 'number' && Number.isFinite(parsed.runStartMs)
+        ? parsed.runStartMs
+        : fallbackStartMs;
+    const safeStartMs = Math.min(parsed.savedAtMs, rawStartMs);
 
     const validPhase =
       parsed.intervalPhase === 'work' ||
@@ -104,17 +162,21 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
         ? parsed.intervalPhase
         : 'work';
 
+    const sanitizedSplits = sanitizeSplitList(parsed.splits);
+    const sanitizedSplits500m = sanitizeSplitList(parsed.splits500m);
+
     return {
       version: 1,
+      sessionId:
+        typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length >= 6
+          ? parsed.sessionId.trim()
+          : `run_${safeStartMs}`,
       savedAtMs: parsed.savedAtMs,
       runStartIso:
         typeof parsed.runStartIso === 'string' && parsed.runStartIso.length >= 10
           ? parsed.runStartIso
-          : new Date(parsed.savedAtMs).toISOString(),
-      runStartMs:
-        typeof parsed.runStartMs === 'number' && Number.isFinite(parsed.runStartMs)
-          ? parsed.runStartMs
-          : fallbackStartMs,
+          : new Date(safeStartMs).toISOString(),
+      runStartMs: safeStartMs,
       targetKm:
         typeof parsed.targetKm === 'number' && parsed.targetKm > 0 && parsed.targetKm <= 500
           ? parsed.targetKm
@@ -141,18 +203,19 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
       accumulatedActiveMs: Math.max(0, parsed.accumulatedActiveMs),
       activeSegmentStartMs:
         typeof parsed.activeSegmentStartMs === 'number' &&
-        Number.isFinite(parsed.activeSegmentStartMs)
+        Number.isFinite(parsed.activeSegmentStartMs) &&
+        parsed.activeSegmentStartMs <= Date.now() + 60_000
           ? parsed.activeSegmentStartMs
           : null,
       lastRecordedKm: Math.max(0, Math.floor(parsed.lastRecordedKm ?? 0)),
       lastSplitElapsedSec: Math.max(0, Number(parsed.lastSplitElapsedSec) || 0),
-      splits: Array.isArray(parsed.splits) ? parsed.splits : [],
+      splits: sanitizedSplits,
       lastRecordedHalfKm: Math.max(0, Math.floor(parsed.lastRecordedHalfKm ?? 0)),
       lastHalfKmSplitElapsedSec: Math.max(
         0,
         Number(parsed.lastHalfKmSplitElapsedSec) || 0
       ),
-      splits500m: Array.isArray(parsed.splits500m) ? parsed.splits500m : [],
+      splits500m: sanitizedSplits500m,
       routeElevations: Array.isArray(parsed.routeElevations)
         ? parsed.routeElevations
         : undefined,
@@ -160,6 +223,11 @@ export function loadActiveRunSession(): ActiveRunSessionSnapshot | null {
       processor: parsed.processor,
     };
   } catch {
+    try {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     return null;
   }
 }

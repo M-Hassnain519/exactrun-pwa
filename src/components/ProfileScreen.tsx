@@ -21,7 +21,7 @@ import {
   feetInchesToCm,
 } from '../utils/profile';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
-import { CloudSyncStrip } from './CloudSyncStrip';
+import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
@@ -41,6 +41,7 @@ interface ProfileScreenProps {
   isSyncing: boolean;
   pendingSyncCount?: number;
   authError: string | null;
+  syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
@@ -70,6 +71,7 @@ export function ProfileScreen({
   isSyncing,
   pendingSyncCount = 0,
   authError,
+  syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
@@ -173,6 +175,7 @@ export function ProfileScreen({
         isSyncing={isSyncing}
         pendingSyncCount={pendingSyncCount}
         authError={authError}
+        syncNotice={syncNotice}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         onSyncNow={onSyncNow}

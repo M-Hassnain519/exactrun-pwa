@@ -18,7 +18,7 @@ import {
 import { calculateRunCalories } from '../utils/profile';
 import { AggregateStats } from '../utils/storage';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
-import { CloudSyncStrip } from './CloudSyncStrip';
+import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 
 interface HistoryScreenProps {
@@ -32,6 +32,7 @@ interface HistoryScreenProps {
   isSyncing: boolean;
   pendingSyncCount?: number;
   authError: string | null;
+  syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
@@ -52,6 +53,7 @@ export function HistoryScreen({
   isSyncing,
   pendingSyncCount = 0,
   authError,
+  syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
@@ -121,6 +123,7 @@ export function HistoryScreen({
         isSyncing={isSyncing}
         pendingSyncCount={pendingSyncCount}
         authError={authError}
+        syncNotice={syncNotice}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         onSyncNow={onSyncNow}

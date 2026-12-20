@@ -503,11 +503,15 @@ export function CalibrationScreen({
         {/* Primary Full-Width CTA */}
         <button
           type="button"
-          onClick={onStartRun}
-          className="flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-6 py-4 font-display text-xl font-bold tracking-wide text-white shadow-[0_12px_28px_-10px_rgba(5,150,105,0.65)] transition-all hover:bg-emerald-700 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-emerald-500 dark:text-[#04140F] dark:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.6)] dark:hover:bg-emerald-400"
+          onClick={isGpsBlocked ? onRetryGps : onStartRun}
+          className={`flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-2xl px-6 py-4 font-display text-xl font-bold tracking-wide transition-all active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
+            isGpsBlocked
+              ? 'bg-amber-600 text-white shadow-[0_12px_28px_-10px_rgba(217,119,6,0.55)] hover:bg-amber-700 dark:bg-amber-500 dark:text-[#04140F] dark:hover:bg-amber-400'
+              : 'bg-emerald-600 text-white shadow-[0_12px_28px_-10px_rgba(5,150,105,0.65)] hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#04140F] dark:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.6)] dark:hover:bg-emerald-400'
+          }`}
         >
           <Play className="h-5 w-5 fill-current" aria-hidden="true" />
-          <span>START RUN</span>
+          <span>{isGpsBlocked ? 'ENABLE GPS TO START' : 'START RUN'}</span>
         </button>
       </div>
 

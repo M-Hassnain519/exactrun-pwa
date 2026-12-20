@@ -17,6 +17,7 @@ interface LiveRunScreenProps {
   elapsedSec: number;
   totalElapsedSec?: number;
   avgPaceSecPerKm: number | null;
+  currentPaceSecPerKm?: number | null;
   liveCalories?: number;
   targetKm: number | null;
   goalConfig?: RunGoalConfig | null;
@@ -44,6 +45,7 @@ export function LiveRunScreen({
   elapsedSec,
   totalElapsedSec = elapsedSec,
   avgPaceSecPerKm,
+  currentPaceSecPerKm = null,
   liveCalories = 0,
   targetKm,
   goalConfig,
@@ -79,6 +81,8 @@ export function LiveRunScreen({
       : null;
 
   const isWeakSignal = signalQuality === 'weak';
+  const isGpsLostOrBlocked =
+    signalQuality === 'denied' || signalQuality === 'unavailable';
   const showTotalElapsed =
     autoPauseEnabled || totalElapsedSec - elapsedSec >= 2;
 
@@ -140,8 +144,21 @@ export function LiveRunScreen({
         </div>
       )}
 
-      {/* Weak or reconnecting GPS notice */}
-      {isWeakSignal && !isPaused && !isAutoPaused && (
+      {/* Blocked, weak, or reconnecting GPS notice */}
+      {isGpsLostOrBlocked && !isPaused && (
+        <div
+          className="flex items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/35 dark:bg-rose-950/50 dark:text-rose-200"
+          role="alert"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <span>
+            {signalQuality === 'denied'
+              ? 'Location permission blocked. Re-enable GPS permission to continue tracking distance.'
+              : 'GPS is unavailable on this device or browser. Your elapsed time is still saved.'}
+          </span>
+        </div>
+      )}
+      {!isGpsLostOrBlocked && isWeakSignal && !isPaused && !isAutoPaused && (
         <div
           className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200"
           role="status"
@@ -152,7 +169,7 @@ export function LiveRunScreen({
           </span>
         </div>
       )}
-      {!isWeakSignal && isGpsStale && !isPaused && !isAutoPaused && (
+      {!isGpsLostOrBlocked && !isWeakSignal && isGpsStale && !isPaused && !isAutoPaused && (
         <div
           className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200"
           role="status"
@@ -261,7 +278,11 @@ export function LiveRunScreen({
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-700 sm:text-2xl dark:text-emerald-400">
                 {formatPace(avgPaceSecPerKm)}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">/km</div>
+              <div className="truncate text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {currentPaceSecPerKm !== null && !isPaused && !isAutoPaused
+                  ? `Now ${formatPace(currentPaceSecPerKm)}`
+                  : '/km'}
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/75">

@@ -15,8 +15,12 @@ const STATIONARY_CREEP_SPEED_MPS = 0.55; // < 1.98 km/h drift while standing sti
 const MIN_PACE_DISTANCE_M = 50;
 const MIN_PACE_MOVING_SEC = 10;
 const MIN_PACE_ACCEPTED_POINTS = 3;
+const MIN_VALID_PACE_SEC_PER_KM = 100; // 1:40 /km realistic sprint ceiling
+const MAX_VALID_PACE_SEC_PER_KM = 2400; // 40:00 /km slow walk floor
 const MAX_IDLE_GAP_MS = 15_000;
 const MIN_ACTIVE_GAP_SPEED_MPS = 0.35;
+const REANCHOR_MIN_GAP_MS = 3_000;
+const REANCHOR_MAX_CREDIT_SPEED_MPS = 8.0; // ~2:05 /km realistic gap recovery ceiling
 
 export interface KalmanSnapshot {
   lat: number | null;
@@ -60,9 +64,37 @@ export function haversineMeters(
 }
 
 /**
- * Classify GPS horizontal accuracy (meters) into Strong (<8m), Good (8-15m), or Weak (>15m).
+ * Validate that coordinates and horizontal accuracy represent a real, finite WGS84 fix.
+ * Rejects NaN/Infinity, out-of-range lat/lng, non-positive accuracy, and (0, 0) Null Island glitches.
+ */
+export function isValidGpsCoordinate(
+  lat: number,
+  lng: number,
+  accuracy: number
+): boolean {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    !Number.isFinite(accuracy) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lng) > 180 ||
+    accuracy <= 0
+  ) {
+    return false;
+  }
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Classify GPS horizontal accuracy (meters) into Excellent/Strong (<8m), Good (8-15m), or Weak (>15m or invalid).
  */
 export function classifySignalQuality(accuracy: number): 'strong' | 'good' | 'weak' {
+  if (!Number.isFinite(accuracy) || accuracy <= 0) {
+    return 'weak';
+  }
   if (accuracy < STRONG_ACCURACY_THRESHOLD_M) {
     return 'strong';
   }
@@ -131,14 +163,30 @@ export class KalmanCoordinateFilter {
     };
   }
 
-  restoreSnapshot(snapshot: KalmanSnapshot): void {
-    this.lat = typeof snapshot.lat === 'number' && Number.isFinite(snapshot.lat) ? snapshot.lat : null;
-    this.lng = typeof snapshot.lng === 'number' && Number.isFinite(snapshot.lng) ? snapshot.lng : null;
-    this.variance = typeof snapshot.variance === 'number' && Number.isFinite(snapshot.variance) ? snapshot.variance : -1;
+  restoreSnapshot(snapshot: Partial<KalmanSnapshot> | null | undefined): void {
+    if (!snapshot || typeof snapshot !== 'object') {
+      this.reset();
+      return;
+    }
+    this.lat =
+      typeof snapshot.lat === 'number' && Number.isFinite(snapshot.lat) && Math.abs(snapshot.lat) <= 90
+        ? snapshot.lat
+        : null;
+    this.lng =
+      typeof snapshot.lng === 'number' && Number.isFinite(snapshot.lng) && Math.abs(snapshot.lng) <= 180
+        ? snapshot.lng
+        : null;
+    this.variance =
+      typeof snapshot.variance === 'number' && Number.isFinite(snapshot.variance)
+        ? snapshot.variance
+        : -1;
     this.lastTimestamp =
       typeof snapshot.lastTimestamp === 'number' && Number.isFinite(snapshot.lastTimestamp)
         ? snapshot.lastTimestamp
         : 0;
+    if (this.lat === null || this.lng === null) {
+      this.variance = -1;
+    }
   }
 
   preview(
@@ -256,6 +304,7 @@ export class AntiDriftProcessor {
   private lastAcceptedPoint: GpsPoint | null = null;
   private lastProcessedTimestamp = 0;
   private lastGoodAccuracyTimestamp = 0;
+  private lastStationaryFixTimestamp = 0;
   private totalDistanceMeters = 0;
   private movingTimeMs = 0;
   private smoothedAvgPaceSecPerKm: number | null = null;
@@ -277,6 +326,7 @@ export class AntiDriftProcessor {
     this.lastAcceptedPoint = null;
     this.lastProcessedTimestamp = 0;
     this.lastGoodAccuracyTimestamp = 0;
+    this.lastStationaryFixTimestamp = 0;
     this.totalDistanceMeters = 0;
     this.movingTimeMs = 0;
     this.smoothedAvgPaceSecPerKm = null;
@@ -309,12 +359,29 @@ export class AntiDriftProcessor {
   }
 
   restoreSnapshot(snapshot: AntiDriftSnapshot): void {
+    if (!snapshot || typeof snapshot !== 'object') {
+      this.reset();
+      return;
+    }
     this.kalman.restoreSnapshot(snapshot.kalman);
-    this.lastAcceptedPoint = snapshot.lastAcceptedPoint ? { ...snapshot.lastAcceptedPoint } : null;
-    this.lastProcessedTimestamp = Number.isFinite(snapshot.lastProcessedTimestamp)
-      ? snapshot.lastProcessedTimestamp
-      : 0;
+    const validLastPt =
+      snapshot.lastAcceptedPoint &&
+      isValidGpsCoordinate(
+        snapshot.lastAcceptedPoint.lat,
+        snapshot.lastAcceptedPoint.lng,
+        snapshot.lastAcceptedPoint.accuracy
+      ) &&
+      Number.isFinite(snapshot.lastAcceptedPoint.timestamp)
+        ? { ...snapshot.lastAcceptedPoint }
+        : null;
+    this.lastAcceptedPoint = validLastPt;
+    this.lastProcessedTimestamp =
+      typeof snapshot.lastProcessedTimestamp === 'number' &&
+      Number.isFinite(snapshot.lastProcessedTimestamp)
+        ? snapshot.lastProcessedTimestamp
+        : 0;
     this.lastGoodAccuracyTimestamp = this.lastAcceptedPoint?.timestamp ?? this.lastProcessedTimestamp;
+    this.lastStationaryFixTimestamp = this.lastAcceptedPoint?.timestamp ?? 0;
     this.totalDistanceMeters =
       typeof snapshot.totalDistanceMeters === 'number' &&
       Number.isFinite(snapshot.totalDistanceMeters) &&
@@ -330,27 +397,54 @@ export class AntiDriftProcessor {
     this.smoothedAvgPaceSecPerKm =
       typeof snapshot.smoothedAvgPaceSecPerKm === 'number' &&
       Number.isFinite(snapshot.smoothedAvgPaceSecPerKm) &&
-      snapshot.smoothedAvgPaceSecPerKm > 0
+      snapshot.smoothedAvgPaceSecPerKm >= MIN_VALID_PACE_SEC_PER_KM &&
+      snapshot.smoothedAvgPaceSecPerKm <= MAX_VALID_PACE_SEC_PER_KM
         ? snapshot.smoothedAvgPaceSecPerKm
         : null;
     this.smoothedCurrentPaceSecPerKm = null;
     this.pendingReanchor = null;
     this.pendingBreakout = null;
     this.acceptedRoute = Array.isArray(snapshot.acceptedRoute)
-      ? snapshot.acceptedRoute.map((pt) => ({ ...pt }))
+      ? snapshot.acceptedRoute
+          .filter(
+            (pt) =>
+              pt &&
+              isValidGpsCoordinate(pt.lat, pt.lng, pt.accuracy) &&
+              Number.isFinite(pt.timestamp)
+          )
+          .map((pt) => ({ ...pt }))
       : [];
     this.paceWindow = Array.isArray(snapshot.paceWindow)
-      ? snapshot.paceWindow.map((s) => ({ ...s }))
+      ? snapshot.paceWindow
+          .filter(
+            (s) =>
+              s &&
+              typeof s.timestamp === 'number' &&
+              Number.isFinite(s.timestamp) &&
+              typeof s.distanceMeters === 'number' &&
+              Number.isFinite(s.distanceMeters) &&
+              s.distanceMeters >= 0
+          )
+          .map((s) => ({ ...s }))
       : [];
-    this.stats = snapshot.stats
-      ? { ...snapshot.stats }
-      : {
-          totalReadings: 0,
-          rejectedAccuracy: 0,
-          rejectedMicroJump: 0,
-          rejectedSpeedSpike: 0,
-          acceptedPoints: this.acceptedRoute.length,
-        };
+    this.stats =
+      snapshot.stats &&
+      typeof snapshot.stats.totalReadings === 'number' &&
+      typeof snapshot.stats.acceptedPoints === 'number'
+        ? {
+            totalReadings: Math.max(0, Math.floor(snapshot.stats.totalReadings)),
+            rejectedAccuracy: Math.max(0, Math.floor(Number(snapshot.stats.rejectedAccuracy) || 0)),
+            rejectedMicroJump: Math.max(0, Math.floor(Number(snapshot.stats.rejectedMicroJump) || 0)),
+            rejectedSpeedSpike: Math.max(0, Math.floor(Number(snapshot.stats.rejectedSpeedSpike) || 0)),
+            acceptedPoints: Math.max(0, Math.floor(snapshot.stats.acceptedPoints)),
+          }
+        : {
+            totalReadings: 0,
+            rejectedAccuracy: 0,
+            rejectedMicroJump: 0,
+            rejectedSpeedSpike: 0,
+            acceptedPoints: this.acceptedRoute.length,
+          };
   }
 
   /**
@@ -361,6 +455,7 @@ export class AntiDriftProcessor {
     this.lastAcceptedPoint = null;
     this.pendingReanchor = null;
     this.pendingBreakout = null;
+    this.lastStationaryFixTimestamp = 0;
     this.kalman.reset();
     this.paceWindow = [];
     this.smoothedCurrentPaceSecPerKm = null;
@@ -408,9 +503,13 @@ export class AntiDriftProcessor {
             const anchorGapMs = timestamp - this.lastAcceptedPoint.timestamp;
             const anchorGapSec = Math.max(1, anchorGapMs / 1000);
             const anchorSpeedMps = anchorDistM / anchorGapSec;
-            // Credit genuine running/sprint distance covered if overall speed across the gap is physically plausible;
-            // only zero out distance if the jump was a genuine teleport/vehicle spike.
-            if (anchorSpeedMps <= MAX_RUNNING_SPEED_MPS && anchorDistM <= 400) {
+            // Only credit gap distance across genuine elapsed time at sustainable running speeds;
+            // reject short multipath bounces or vehicle teleports so phantom distance is never added.
+            if (
+              anchorGapMs >= REANCHOR_MIN_GAP_MS &&
+              anchorSpeedMps <= REANCHOR_MAX_CREDIT_SPEED_MPS &&
+              anchorDistM <= 400
+            ) {
               creditedDeltaM = anchorDistM;
               this.totalDistanceMeters += anchorDistM;
               if (anchorGapMs <= MAX_IDLE_GAP_MS || anchorSpeedMps >= MIN_ACTIVE_GAP_SPEED_MPS) {
@@ -463,16 +562,8 @@ export class AntiDriftProcessor {
   ): ProcessReadingResult {
     this.stats.totalReadings += 1;
 
-    // Anti-spoof sanity check: reject non-finite or out-of-range WGS84 coordinates
-    if (
-      !Number.isFinite(rawLat) ||
-      !Number.isFinite(rawLng) ||
-      !Number.isFinite(accuracy) ||
-      !Number.isFinite(timestamp) ||
-      Math.abs(rawLat) > 90 ||
-      Math.abs(rawLng) > 180 ||
-      accuracy <= 0
-    ) {
+    // Anti-spoof sanity check: reject non-finite, out-of-range, non-positive accuracy, or (0, 0) Null Island fixes
+    if (!Number.isFinite(timestamp) || !isValidGpsCoordinate(rawLat, rawLng, accuracy)) {
       this.stats.rejectedAccuracy += 1;
       return {
         accepted: false,
@@ -548,10 +639,13 @@ export class AntiDriftProcessor {
         rawLat,
         rawLng
       );
-      const rawDtSec = Math.max(
-        0.25,
-        (timestamp - this.lastAcceptedPoint.timestamp) / 1000
+      // When recent accurate fixes confirmed the runner stayed at lastAcceptedPoint (e.g. traffic light),
+      // use that confirmation timestamp so a sudden single-fix multipath jump cannot hide behind idle time.
+      const spikeReferenceTs = Math.max(
+        this.lastAcceptedPoint.timestamp,
+        this.lastStationaryFixTimestamp
       );
+      const rawDtSec = Math.max(0.25, (timestamp - spikeReferenceTs) / 1000);
       // Protect short batched GPS callbacks (< 1s) during sprints from artificial timestamp division spikes
       const effectiveRawDtSec = rawDeltaM <= 24 ? Math.max(1.0, rawDtSec) : rawDtSec;
       estimatedRawSpeedMps = rawDeltaM / effectiveRawDtSec;
@@ -655,6 +749,9 @@ export class AntiDriftProcessor {
       // Clear pending breakout only if position collapsed back close to anchor
       if (deltaMeters < minDisp) {
         this.pendingBreakout = null;
+        if (accuracy <= MAX_ACCEPTED_ACCURACY_M) {
+          this.lastStationaryFixTimestamp = timestamp;
+        }
       }
       this.stats.rejectedMicroJump += 1;
       return {
@@ -771,6 +868,7 @@ export class AntiDriftProcessor {
     }
 
     this.lastAcceptedPoint = smoothedPoint;
+    this.lastStationaryFixTimestamp = timestamp;
     this.acceptedRoute.push(smoothedPoint);
     this.stats.acceptedPoints += 1;
 
@@ -806,8 +904,12 @@ export class AntiDriftProcessor {
     }
 
     const rawAvgPace = movingTimeSec / (this.totalDistanceMeters / 1000);
-    if (!Number.isFinite(rawAvgPace) || rawAvgPace <= 0) {
-      return null;
+    if (
+      !Number.isFinite(rawAvgPace) ||
+      rawAvgPace < MIN_VALID_PACE_SEC_PER_KM ||
+      rawAvgPace > MAX_VALID_PACE_SEC_PER_KM
+    ) {
+      return this.smoothedAvgPaceSecPerKm;
     }
 
     if (this.smoothedAvgPaceSecPerKm === null) {
@@ -838,22 +940,45 @@ export class AntiDriftProcessor {
       return this.smoothedAvgPaceSecPerKm;
     }
     const raw = movingTimeSec / (this.totalDistanceMeters / 1000);
-    return Number.isFinite(raw) && raw > 0 ? raw : null;
+    return Number.isFinite(raw) &&
+      raw >= MIN_VALID_PACE_SEC_PER_KM &&
+      raw <= MAX_VALID_PACE_SEC_PER_KM
+      ? raw
+      : null;
+  }
+
+  getCurrentPaceSecPerKm(nowMs = Date.now()): number | null {
+    return this.computeCurrentPace(nowMs);
   }
 
   private computeCurrentPace(nowMs: number): number | null {
-    if (this.paceWindow.length < 2) return null;
+    if (this.paceWindow.length < 2) {
+      this.smoothedCurrentPaceSecPerKm = null;
+      return null;
+    }
     const newest = this.paceWindow[this.paceWindow.length - 1];
-    // If no accepted movement in last 10 seconds, runner is paused/stationary
-    if (nowMs - newest.timestamp > 10_000) return null;
+    // If no accepted movement in last 10 seconds, runner is paused/stationary — clear stale EMA
+    if (nowMs - newest.timestamp > 10_000) {
+      this.smoothedCurrentPaceSecPerKm = null;
+      return null;
+    }
 
     const oldest = this.paceWindow[0];
     const distDeltaM = newest.distanceMeters - oldest.distanceMeters;
     const timeDeltaSec = (newest.timestamp - oldest.timestamp) / 1000;
 
-    if (distDeltaM < 12 || timeDeltaSec < 4) return null;
+    if (distDeltaM < 12 || timeDeltaSec < 4) {
+      this.smoothedCurrentPaceSecPerKm = null;
+      return null;
+    }
     const secPerKm = (timeDeltaSec / distDeltaM) * 1000;
-    if (!Number.isFinite(secPerKm) || secPerKm <= 0) return null;
+    if (
+      !Number.isFinite(secPerKm) ||
+      secPerKm < MIN_VALID_PACE_SEC_PER_KM ||
+      secPerKm > MAX_VALID_PACE_SEC_PER_KM
+    ) {
+      return this.smoothedCurrentPaceSecPerKm;
+    }
 
     if (this.smoothedCurrentPaceSecPerKm === null) {
       this.smoothedCurrentPaceSecPerKm = secPerKm;

@@ -25,7 +25,7 @@ export function SignalIndicator({
     }
   > = {
     strong: {
-      label: 'Strong GPS',
+      label: 'Excellent GPS',
       detail: 'Sub-8m precision lock',
       bars: 4,
       accentClass: 'bg-emerald-600 dark:bg-emerald-400',
@@ -43,7 +43,7 @@ export function SignalIndicator({
         'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-300',
     },
     weak: {
-      label: 'Weak Signal',
+      label: 'Weak GPS',
       detail: '>15m · distance paused',
       bars: 1,
       accentClass: 'bg-amber-500',
@@ -52,7 +52,7 @@ export function SignalIndicator({
         'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-300',
     },
     acquiring: {
-      label: 'Acquiring GPS',
+      label: 'Searching GPS',
       detail: 'Searching for satellites',
       bars: 0,
       accentClass: 'bg-slate-400 dark:bg-slate-600',
@@ -95,7 +95,9 @@ export function SignalIndicator({
       }
     : base;
   const accuracyText =
-    accuracyMeters !== null ? `±${accuracyMeters.toFixed(1)} m` : '--- m';
+    accuracyMeters !== null && Number.isFinite(accuracyMeters) && accuracyMeters > 0
+      ? `±${accuracyMeters.toFixed(1)} m`
+      : '--- m';
 
   if (compact) {
     return (

@@ -1,12 +1,18 @@
 import { User } from 'firebase/auth';
 import { CheckCircle2, Clock, Cloud, HardDrive, LogIn, LogOut, RefreshCw } from 'lucide-react';
 
+export interface SyncNotice {
+  tone: 'success' | 'error';
+  message: string;
+}
+
 interface CloudSyncStripProps {
   authReady: boolean;
   user: User | null;
   isSyncing: boolean;
   pendingSyncCount?: number;
   authError: string | null;
+  syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
@@ -18,6 +24,7 @@ export function CloudSyncStrip({
   isSyncing,
   pendingSyncCount = 0,
   authError,
+  syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
@@ -129,6 +136,18 @@ export function CloudSyncStrip({
       {showErrorBanner && (
         <p className="px-1 text-xs text-rose-600 dark:text-rose-400" role="alert">
           {authError}
+        </p>
+      )}
+      {!showErrorBanner && !isSyncing && syncNotice && (
+        <p
+          className={`px-1 text-xs ${
+            syncNotice.tone === 'success'
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : 'text-rose-600 dark:text-rose-400'
+          }`}
+          role={syncNotice.tone === 'error' ? 'alert' : 'status'}
+        >
+          {syncNotice.message}
         </p>
       )}
     </div>

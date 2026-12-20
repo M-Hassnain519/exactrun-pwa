@@ -23,6 +23,7 @@ import {
   auth,
   db,
   ensureAuthPersistence,
+  FirestoreDiagnosticError,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -121,43 +122,210 @@ function clearPendingAuthRedirect(): boolean {
   }
 }
 
+export type SyncErrorKind =
+  | 'transient_network'
+  | 'quota'
+  | 'auth_missing'
+  | 'permission_denied'
+  | 'validation'
+  | 'conflict'
+  | 'unknown';
+
+export interface ClassifiedSyncError {
+  kind: SyncErrorKind;
+  code: string;
+  isRetryable: boolean;
+  summary: string;
+  detail: string;
+  path?: string | null;
+}
+
+export class CloudSyncValidationError extends Error {
+  code = 'invalid-argument';
+  path: string | null;
+
+  constructor(message: string, path: string | null = null) {
+    super(message);
+    this.name = 'CloudSyncValidationError';
+    this.path = path;
+  }
+}
+
 function getFirebaseErrorCode(err: unknown): string {
+  if (err instanceof FirestoreDiagnosticError && err.code) {
+    return err.code.toLowerCase();
+  }
   if (err && typeof err === 'object' && 'code' in err) {
     const code = (err as { code?: unknown }).code;
     if (typeof code === 'string' && code.length > 0) {
-      return code;
+      return code.toLowerCase();
     }
   }
   const message = err instanceof Error ? err.message : String(err ?? '');
-  const match = message.match(/auth\/[a-z0-9-]+/i);
-  return match ? match[0].toLowerCase() : '';
+  try {
+    const parsed = JSON.parse(message) as { code?: unknown; error?: unknown };
+    if (typeof parsed.code === 'string' && parsed.code.length > 0) {
+      return parsed.code.toLowerCase();
+    }
+    if (typeof parsed.error === 'string') {
+      const inner = parsed.error.match(/\((?:auth|firestore)\/[a-z0-9-]+\)/i);
+      if (inner) return inner[0].slice(1, -1).toLowerCase();
+    }
+  } catch {
+    // Not JSON
+  }
+  const match = message.match(/(?:auth|firestore)\/[a-z0-9-]+/i);
+  if (match) return match[0].toLowerCase();
+  const lower = message.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'permission-denied';
+  }
+  if (lower.includes('unauthenticated')) return 'unauthenticated';
+  if (lower.includes('invalid-argument') || lower.includes('unsupported field value')) {
+    return 'invalid-argument';
+  }
+  if (lower.includes('already-exists')) return 'already-exists';
+  if (lower.includes('resource-exhausted') || lower.includes('quota exceeded')) {
+    return 'resource-exhausted';
+  }
+  if (lower.includes('deadline-exceeded')) return 'deadline-exceeded';
+  if (lower.includes('unavailable') || lower.includes('client is offline')) return 'unavailable';
+  return '';
 }
 
-export function isTransientAuthOrNetworkError(err: unknown): boolean {
+export function classifySyncError(err: unknown): ClassifiedSyncError {
   const code = getFirebaseErrorCode(err);
+  const path =
+    err instanceof FirestoreDiagnosticError
+      ? err.path
+      : err instanceof CloudSyncValidationError
+      ? err.path
+      : null;
+
+  let rawMessage =
+    err instanceof FirestoreDiagnosticError
+      ? err.rawMessage
+      : err instanceof Error
+      ? err.message
+      : String(err ?? 'Unknown sync error');
+
+  let authUserId: string | null | undefined;
+  let emailVerified: boolean | null | undefined;
+  if (err instanceof FirestoreDiagnosticError) {
+    authUserId = err.info.authInfo.userId;
+    emailVerified = err.info.authInfo.emailVerified;
+  } else {
+    try {
+      const parsed = JSON.parse(rawMessage) as {
+        error?: string;
+        authInfo?: { userId?: string | null; emailVerified?: boolean | null };
+      };
+      if (typeof parsed.error === 'string') rawMessage = parsed.error;
+      authUserId = parsed.authInfo?.userId;
+      emailVerified = parsed.authInfo?.emailVerified;
+    } catch {
+      // Plain error string
+    }
+  }
+
+  const lower = rawMessage.toLowerCase();
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (err instanceof CloudSyncValidationError || code === 'invalid-argument' || lower.includes('unsupported field value')) {
+    return {
+      kind: 'validation',
+      code: code || 'invalid-argument',
+      isRetryable: false,
+      summary: 'Invalid run record format',
+      detail: `${code || 'invalid-argument'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      path,
+    };
+  }
+
+  if (code === 'already-exists') {
+    return {
+      kind: 'conflict',
+      code,
+      isRetryable: false,
+      summary: 'Run already exists in cloud',
+      detail: `${code}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      path,
+    };
+  }
+
+  if (code === 'unauthenticated' || code === 'auth/user-token-expired' || code === 'auth/invalid-user-token') {
+    return {
+      kind: 'auth_missing',
+      code: code || 'unauthenticated',
+      isRetryable: false,
+      summary: 'Sign-in session expired',
+      detail: `${code || 'unauthenticated'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      path,
+    };
+  }
+
+  if (code === 'permission-denied' || lower.includes('missing or insufficient permissions')) {
+    const authNote = !authUserId
+      ? 'No active signed-in user'
+      : emailVerified === false
+      ? 'Google email is not verified'
+      : 'Firestore rules rejected this write/read';
+    return {
+      kind: 'permission_denied',
+      code: code || 'permission-denied',
+      isRetryable: false,
+      summary: authNote,
+      detail: `${code || 'permission-denied'}: ${authNote}${path ? ` (${path})` : ''} — ${rawMessage}`,
+      path,
+    };
+  }
+
+  if (code === 'resource-exhausted' || lower.includes('quota exceeded')) {
+    return {
+      kind: 'quota',
+      code: code || 'resource-exhausted',
+      isRetryable: true,
+      summary: 'Cloud quota reached temporarily',
+      detail: `${code || 'resource-exhausted'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      path,
+    };
+  }
+
   if (
+    offline ||
     code === 'auth/network-request-failed' ||
     code === 'auth/internal-error' ||
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
     code === 'aborted' ||
-    code === 'resource-exhausted'
+    lower.includes('network-request-failed') ||
+    lower.includes('client is offline') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('timeout')
   ) {
-    return true;
+    return {
+      kind: 'transient_network',
+      code: offline ? 'offline' : code || 'unavailable',
+      isRetryable: true,
+      summary: offline ? 'Offline' : 'Network/service temporarily unavailable',
+      detail: `${offline ? 'offline' : code || 'unavailable'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      path,
+    };
   }
-  const message = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
-  if (message.includes('permission-denied') || message.includes('invalid-argument')) {
-    return false;
-  }
-  return (
-    message.includes('network-request-failed') ||
-    message.includes('client is offline') ||
-    message.includes('failed to fetch') ||
-    message.includes('networkerror') ||
-    message.includes('unavailable') ||
-    message.includes('deadline-exceeded') ||
-    message.includes('timeout')
-  );
+
+  return {
+    kind: 'unknown',
+    code: code || 'unknown',
+    isRetryable: false,
+    summary: rawMessage.slice(0, 120) || 'Unexpected sync error',
+    detail: `${code || 'unknown'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+    path,
+  };
+}
+
+export function isTransientAuthOrNetworkError(err: unknown): boolean {
+  return classifySyncError(err).isRetryable;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -366,21 +534,69 @@ function sanitizeId(rawId: string): string {
 }
 
 function downsampleRoute(route: Array<[number, number]>, maxPoints = 4500): CloudRoutePoint[] {
-  if (route.length <= maxPoints) {
-    return route.map(([lat, lng]) => ({ lat, lng }));
+  const valid = route.filter(
+    (pt): pt is [number, number] =>
+      Array.isArray(pt) &&
+      pt.length >= 2 &&
+      typeof pt[0] === 'number' &&
+      typeof pt[1] === 'number' &&
+      Number.isFinite(pt[0]) &&
+      Number.isFinite(pt[1]) &&
+      Math.abs(pt[0]) <= 90 &&
+      Math.abs(pt[1]) <= 180
+  );
+  if (valid.length <= maxPoints) {
+    return valid.map(([lat, lng]) => ({ lat, lng }));
   }
   const result: CloudRoutePoint[] = [];
-  const step = (route.length - 1) / (maxPoints - 1);
+  const step = (valid.length - 1) / (maxPoints - 1);
   for (let i = 0; i < maxPoints - 1; i++) {
     const idx = Math.round(i * step);
-    result.push({ lat: route[idx][0], lng: route[idx][1] });
+    result.push({ lat: valid[idx][0], lng: valid[idx][1] });
   }
-  const last = route[route.length - 1];
+  const last = valid[valid.length - 1];
   result.push({ lat: last[0], lng: last[1] });
   return result;
 }
 
-function sanitizeRunForCloud(run: RunRecord, uid: string): CloudRunDocument {
+function sanitizeSplitsForCloud(raw: unknown, maxCount: number): SplitRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: SplitRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Partial<SplitRecord>;
+    if (
+      typeof s.kmIndex !== 'number' ||
+      !Number.isFinite(s.kmIndex) ||
+      typeof s.splitDurationSec !== 'number' ||
+      !Number.isFinite(s.splitDurationSec) ||
+      typeof s.paceSecPerKm !== 'number' ||
+      !Number.isFinite(s.paceSecPerKm)
+    ) {
+      continue;
+    }
+    const entry: SplitRecord = {
+      kmIndex: s.kmIndex,
+      splitDurationSec: Math.max(0, s.splitDurationSec),
+      cumulativeDurationSec:
+        typeof s.cumulativeDurationSec === 'number' && Number.isFinite(s.cumulativeDurationSec)
+          ? Math.max(0, s.cumulativeDurationSec)
+          : Math.max(0, s.splitDurationSec),
+      paceSecPerKm: Math.max(0, s.paceSecPerKm),
+    };
+    if (typeof s.isPartial === 'boolean') {
+      entry.isPartial = s.isPartial;
+    }
+    if (typeof s.partialDistanceKm === 'number' && Number.isFinite(s.partialDistanceKm)) {
+      entry.partialDistanceKm = Math.max(0, s.partialDistanceKm);
+    }
+    cleaned.push(entry);
+    if (cleaned.length >= maxCount) break;
+  }
+  return cleaned;
+}
+
+export function sanitizeRunForCloud(run: RunRecord, uid: string): CloudRunDocument {
   const safeId = sanitizeId(run.id);
   const safeTitle = (run.title || 'ExactRun Session').trim().slice(0, 80) || 'ExactRun Session';
   const safeDateIso =
@@ -388,61 +604,71 @@ function sanitizeRunForCloud(run: RunRecord, uid: string): CloudRunDocument {
       ? run.dateIso.slice(0, 40)
       : new Date().toISOString();
 
+  const finiteOrNull = (val: unknown, max: number): number | null =>
+    typeof val === 'number' && Number.isFinite(val) && val > 0 && val <= max ? val : null;
+
+  const rawDist = Number(run.distanceKm);
+  const safeDist = Number.isFinite(rawDist) ? Math.min(500, Math.max(0, rawDist)) : 0;
+  const rawVerified =
+    typeof run.verifiedDistanceKm === 'number' ? run.verifiedDistanceKm : rawDist;
+  const safeVerified = Number.isFinite(rawVerified) ? Math.min(500, Math.max(0, rawVerified)) : 0;
+  const rawPoints = Number(run.pointsAwarded ?? 0);
+  const safePoints = Number.isFinite(rawPoints) ? Math.min(55, Math.max(0, Math.round(rawPoints))) : 0;
+  const rawDuration = Number(run.durationSec);
+  const safeDuration = Number.isFinite(rawDuration)
+    ? Math.min(86400, Math.max(1, Math.round(rawDuration)))
+    : 1;
+  const rawCalories = Number(run.calories ?? 0);
+  const safeCalories = Number.isFinite(rawCalories)
+    ? Math.min(20000, Math.max(0, Math.round(rawCalories)))
+    : 0;
+
   return {
     id: safeId,
     ownerId: uid,
     title: safeTitle,
     dateIso: safeDateIso,
-    targetKm:
-      typeof run.targetKm === 'number' && run.targetKm > 0 && run.targetKm <= 500
-        ? run.targetKm
-        : null,
-    distanceKm: Math.min(500, Math.max(0, Number(run.distanceKm) || 0)),
-    verifiedDistanceKm: Math.min(
-      500,
-      Math.max(
-        0,
-        typeof run.verifiedDistanceKm === 'number'
-          ? run.verifiedDistanceKm
-          : Number(run.distanceKm) || 0
-      )
-    ),
-    pointsAwarded: Math.min(
-      55,
-      Math.max(0, Math.round(run.pointsAwarded ?? 0))
-    ),
+    targetKm: finiteOrNull(run.targetKm, 500),
+    distanceKm: safeDist,
+    verifiedDistanceKm: safeVerified,
+    pointsAwarded: safePoints,
     integritySeal:
       typeof run.integritySeal === 'string'
         ? run.integritySeal.slice(0, 16)
         : '',
-    durationSec: Math.min(86400, Math.max(1, Math.round(run.durationSec) || 1)),
-    avgPaceSecPerKm:
-      typeof run.avgPaceSecPerKm === 'number' &&
-      run.avgPaceSecPerKm > 0 &&
-      run.avgPaceSecPerKm <= 3600
-        ? run.avgPaceSecPerKm
-        : null,
-    bestSplitPaceSecPerKm:
-      typeof run.bestSplitPaceSecPerKm === 'number' &&
-      run.bestSplitPaceSecPerKm > 0 &&
-      run.bestSplitPaceSecPerKm <= 3600
-        ? run.bestSplitPaceSecPerKm
-        : null,
-    calories:
-      typeof run.calories === 'number' && run.calories >= 0 && run.calories <= 20000
-        ? Math.round(run.calories)
-        : 0,
-    splits: Array.isArray(run.splits) ? run.splits.slice(0, 200) : [],
-    splits500m: Array.isArray(run.splits500m) ? run.splits500m.slice(0, 400) : [],
+    durationSec: safeDuration,
+    avgPaceSecPerKm: finiteOrNull(run.avgPaceSecPerKm, 3600),
+    bestSplitPaceSecPerKm: finiteOrNull(run.bestSplitPaceSecPerKm, 3600),
+    calories: safeCalories,
+    splits: sanitizeSplitsForCloud(run.splits, 200),
+    splits500m: sanitizeSplitsForCloud(run.splits500m, 400),
     route: Array.isArray(run.route) ? downsampleRoute(run.route) : [],
     filterStats: {
-      totalReadings: Math.max(0, Math.round(run.filterStats?.totalReadings ?? 0)),
-      rejectedAccuracy: Math.max(0, Math.round(run.filterStats?.rejectedAccuracy ?? 0)),
-      rejectedMicroJump: Math.max(0, Math.round(run.filterStats?.rejectedMicroJump ?? 0)),
-      rejectedSpeedSpike: Math.max(0, Math.round(run.filterStats?.rejectedSpeedSpike ?? 0)),
-      acceptedPoints: Math.max(0, Math.round(run.filterStats?.acceptedPoints ?? 0)),
+      totalReadings: Math.max(0, Math.round(Number(run.filterStats?.totalReadings) || 0)),
+      rejectedAccuracy: Math.max(0, Math.round(Number(run.filterStats?.rejectedAccuracy) || 0)),
+      rejectedMicroJump: Math.max(0, Math.round(Number(run.filterStats?.rejectedMicroJump) || 0)),
+      rejectedSpeedSpike: Math.max(0, Math.round(Number(run.filterStats?.rejectedSpeedSpike) || 0)),
+      acceptedPoints: Math.max(0, Math.round(Number(run.filterStats?.acceptedPoints) || 0)),
     },
   };
+}
+
+export function validateCloudRunPayload(payload: CloudRunDocument): string | null {
+  const idRegex = /^[a-zA-Z0-9_-]{1,128}$/;
+  if (!idRegex.test(payload.id)) return `Invalid run ID: ${payload.id}`;
+  if (!idRegex.test(payload.ownerId)) return `Invalid owner ID: ${payload.ownerId}`;
+  if (!payload.title || payload.title.length > 80) return 'Run title must be 1-80 characters';
+  if (payload.dateIso.length < 10 || payload.dateIso.length > 40) return 'Invalid run dateIso';
+  if (!Number.isFinite(payload.distanceKm) || payload.distanceKm < 0 || payload.distanceKm > 500) {
+    return `Invalid distanceKm: ${payload.distanceKm}`;
+  }
+  if (!Number.isFinite(payload.durationSec) || payload.durationSec < 1 || payload.durationSec > 86400) {
+    return `Invalid durationSec: ${payload.durationSec}`;
+  }
+  if (payload.splits.length > 200) return 'Too many 1km splits (>200)';
+  if (payload.splits500m && payload.splits500m.length > 400) return 'Too many 500m splits (>400)';
+  if (payload.route.length > 5000) return 'Too many route points (>5000)';
+  return null;
 }
 
 function mapCloudDocToRunRecord(data: CloudRunDocument): RunRecord {
@@ -551,7 +777,13 @@ export async function fetchCloudRuns(uid: string): Promise<RunRecord[]> {
 export async function backupRunsToCloud(
   uid: string,
   localRuns: RunRecord[]
-): Promise<{ uploadedCount: number; totalCloudCount: number }> {
+): Promise<{
+  uploadedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failed: Array<{ runId: string; error: ClassifiedSyncError }>;
+  totalCloudCount: number;
+}> {
   const userExists = await ensureUserMeta(uid);
   const existingCloudRuns = await fetchCloudRuns(uid);
   const existingIds = new Set(existingCloudRuns.map((r) => r.id));
@@ -560,7 +792,6 @@ export async function backupRunsToCloud(
   const userRef = doc(db, 'users', uid);
 
   if (missingLocal.length === 0) {
-    // Update sync timestamp only if user meta exists, or create it once
     try {
       if (!userExists) {
         await setDoc(userRef, {
@@ -580,18 +811,41 @@ export async function backupRunsToCloud(
     }
     return {
       uploadedCount: 0,
+      updatedCount: 0,
+      skippedCount: localRuns.length,
+      failed: [],
       totalCloudCount: existingCloudRuns.length,
     };
   }
 
-  // Batch writes (up to 400 per batch to stay well below Firestore's 500-op limit)
   const chunkSize = 400;
   let uploadedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = localRuns.length - missingLocal.length;
+  const failed: Array<{ runId: string; error: ClassifiedSyncError }> = [];
 
   for (let i = 0; i < missingLocal.length; i += chunkSize) {
     const chunk = missingLocal.slice(i, i + chunkSize);
-    const batch = writeBatch(db);
+    const validPairs: Array<{ run: RunRecord; payload: CloudRunDocument }> = [];
 
+    for (const run of chunk) {
+      const payload = sanitizeRunForCloud(run, uid);
+      const validationIssue = validateCloudRunPayload(payload);
+      if (validationIssue) {
+        failed.push({
+          runId: run.id,
+          error: classifySyncError(
+            new CloudSyncValidationError(validationIssue, `users/${uid}/runs/${payload.id}`)
+          ),
+        });
+        continue;
+      }
+      validPairs.push({ run, payload });
+    }
+
+    if (validPairs.length === 0) continue;
+
+    const batch = writeBatch(db);
     if (i === 0) {
       if (!userExists) {
         batch.set(userRef, {
@@ -608,26 +862,43 @@ export async function backupRunsToCloud(
       }
     }
 
-    for (const run of chunk) {
-      const payload = sanitizeRunForCloud(run, uid);
+    for (const { payload } of validPairs) {
       const runRef = doc(db, 'users', uid, 'runs', payload.id);
       batch.set(runRef, {
         ...payload,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      uploadedCount += 1;
     }
 
     try {
       await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/runs`);
+      uploadedCount += validPairs.length;
+    } catch (batchErr) {
+      const classified = classifySyncError(batchErr);
+      console.warn('[ExactRun Sync] Batch backup failed, falling back to per-run upsert:', classified.detail);
+      if (classified.isRetryable || classified.kind === 'auth_missing') {
+        throw batchErr;
+      }
+      // Isolate bad/conflicting docs instead of trapping the entire batch
+      for (const { run } of validPairs) {
+        try {
+          const outcome = await syncSingleRunToCloud(uid, run);
+          if (outcome.status === 'created') uploadedCount += 1;
+          else if (outcome.status === 'updated') updatedCount += 1;
+          else skippedCount += 1;
+        } catch (runErr) {
+          failed.push({ runId: run.id, error: classifySyncError(runErr) });
+        }
+      }
     }
   }
 
   return {
     uploadedCount,
+    updatedCount,
+    skippedCount,
+    failed,
     totalCloudCount: existingCloudRuns.length + uploadedCount,
   };
 }
@@ -647,11 +918,54 @@ export async function restoreRunsFromCloud(
 export async function syncSingleRunToCloud(
   uid: string,
   run: RunRecord
-): Promise<void> {
-  const userExists = await ensureUserMeta(uid);
+): Promise<{ status: 'created' | 'updated' | 'already_exists'; id: string }> {
   const payload = sanitizeRunForCloud(run, uid);
+  const path = `users/${uid}/runs/${payload.id}`;
+  const validationIssue = validateCloudRunPayload(payload);
+  if (validationIssue) {
+    throw new CloudSyncValidationError(validationIssue, path);
+  }
+
+  const userExists = await ensureUserMeta(uid);
   const userRef = doc(db, 'users', uid);
   const runRef = doc(db, 'users', uid, 'runs', payload.id);
+
+  // Check existence first so retries of already-uploaded runs never violate
+  // firestore.rules update constraints (which forbid rewriting createdAt/splits/route).
+  let existingData: Partial<CloudRunDocument> | null = null;
+  try {
+    const snap = await getDoc(runRef);
+    if (snap.exists()) {
+      existingData = snap.data() as Partial<CloudRunDocument>;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existingData) {
+    const changed =
+      existingData.title !== payload.title ||
+      existingData.distanceKm !== payload.distanceKm ||
+      (existingData.avgPaceSecPerKm ?? null) !== (payload.avgPaceSecPerKm ?? null) ||
+      (existingData.calories ?? 0) !== (payload.calories ?? 0);
+
+    if (!changed) {
+      return { status: 'already_exists', id: payload.id };
+    }
+
+    try {
+      await updateDoc(runRef, {
+        title: payload.title,
+        distanceKm: payload.distanceKm,
+        avgPaceSecPerKm: payload.avgPaceSecPerKm,
+        calories: payload.calories ?? 0,
+        updatedAt: serverTimestamp(),
+      });
+      return { status: 'updated', id: payload.id };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
 
   const batch = writeBatch(db);
   if (!userExists) {
@@ -676,8 +990,9 @@ export async function syncSingleRunToCloud(
 
   try {
     await batch.commit();
+    return { status: 'created', id: payload.id };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `users/${uid}/runs/${payload.id}`);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 

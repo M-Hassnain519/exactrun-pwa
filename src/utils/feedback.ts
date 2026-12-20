@@ -441,6 +441,45 @@ export function triggerGoalOrPhaseCue(params: {
   }
 }
 
+export function isSpeechActive(): boolean {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+    return Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Speak a Tempo / Race pace coaching cue WITHOUT cancelling active speech.
+ * Returns true if the utterance was queued, false if disabled, unsupported, or speech is busy.
+ */
+export function announcePaceCoaching(params: {
+  enabled: boolean;
+  cueMode: SplitAlertCueMode;
+  message: string;
+}): boolean {
+  if (!params.enabled || params.cueMode !== 'voice' || !params.message.trim()) {
+    return false;
+  }
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) {
+      return false;
+    }
+    const utterance = new SpeechSynthesisUtterance(params.message);
+    utterance.lang = 'en-US';
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+    utterance.volume = 1.0;
+    synth.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isWakeLockSupported(): boolean {
   return typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 }

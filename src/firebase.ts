@@ -82,6 +82,7 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  code?: string;
   operationType: OperationType;
   path: string | null;
   authInfo: {
@@ -97,30 +98,58 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export class FirestoreDiagnosticError extends Error {
+  code: string;
+  operationType: OperationType;
+  path: string | null;
+  rawMessage: string;
+  info: FirestoreErrorInfo;
+
+  constructor(error: unknown, operationType: OperationType, path: string | null) {
+    const rawCode =
+      error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const info: FirestoreErrorInfo = {
+      error: rawMessage,
+      code: rawCode || undefined,
+      operationType,
+      path,
+      authInfo: {
+        userId: auth.currentUser?.uid,
+        email: auth.currentUser?.email,
+        emailVerified: auth.currentUser?.emailVerified,
+        isAnonymous: auth.currentUser?.isAnonymous,
+        tenantId: auth.currentUser?.tenantId,
+        providerInfo:
+          auth.currentUser?.providerData?.map((provider) => ({
+            providerId: provider.providerId,
+            email: provider.email,
+          })) || [],
+      },
+    };
+    super(JSON.stringify(info));
+    this.name = 'FirestoreDiagnosticError';
+    this.code = rawCode;
+    this.operationType = operationType;
+    this.path = path;
+    this.rawMessage = rawMessage;
+    this.info = info;
+  }
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const diagnostic =
+    error instanceof FirestoreDiagnosticError
+      ? error
+      : new FirestoreDiagnosticError(error, operationType, path);
+  console.error('Firestore Error:', diagnostic.code || 'unknown', diagnostic.path, diagnostic.rawMessage, diagnostic.info);
+  throw diagnostic;
 }
 
 async function testConnection(): Promise<void> {
