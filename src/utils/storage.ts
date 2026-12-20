@@ -365,6 +365,25 @@ export function recordSyncOpFailure(
   return next;
 }
 
+export function getQuarantinedSyncOps(): PendingSyncOp[] {
+  return loadPendingSyncOps().filter((item) => Boolean(item.quarantined));
+}
+
+export function discardQuarantinedSyncOps(): {
+  discardedOps: PendingSyncOp[];
+  remainingOps: PendingSyncOp[];
+} {
+  const all = loadPendingSyncOps();
+  const discardedOps = all.filter((item) => Boolean(item.quarantined));
+  const remainingOps = all.filter((item) => !item.quarantined);
+  try {
+    localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(remainingOps));
+  } catch {
+    // Ignore storage error
+  }
+  return { discardedOps, remainingOps };
+}
+
 export function clearPendingSyncOps(): void {
   try {
     localStorage.removeItem(SYNC_QUEUE_KEY);

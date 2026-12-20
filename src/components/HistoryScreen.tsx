@@ -31,11 +31,14 @@ interface HistoryScreenProps {
   user: User | null;
   isSyncing: boolean;
   pendingSyncCount?: number;
+  quarantinedSyncCount?: number;
   authError: string | null;
   syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
+  onExportBackup?: () => void;
+  onDiscardFailedSyncItems?: () => void;
   onSelectRun: (run: RunRecord) => void;
   onDeleteRun: (id: string) => void;
   onGoToTrack: () => void;
@@ -52,11 +55,14 @@ export function HistoryScreen({
   user,
   isSyncing,
   pendingSyncCount = 0,
+  quarantinedSyncCount = 0,
   authError,
   syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
+  onExportBackup,
+  onDiscardFailedSyncItems,
   onSelectRun,
   onDeleteRun,
   onGoToTrack,
@@ -122,11 +128,14 @@ export function HistoryScreen({
         user={user}
         isSyncing={isSyncing}
         pendingSyncCount={pendingSyncCount}
+        quarantinedSyncCount={quarantinedSyncCount}
         authError={authError}
         syncNotice={syncNotice}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         onSyncNow={onSyncNow}
+        onExportBackup={onExportBackup}
+        onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
       {/* Aggregate KPI strip */}

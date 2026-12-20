@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { CheckCircle2, Clock, Cloud, HardDrive, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Clock, Cloud, Download, HardDrive, LogIn, LogOut, RefreshCw, Trash2 } from 'lucide-react';
 
 export interface SyncNotice {
   tone: 'success' | 'error';
@@ -11,11 +12,14 @@ interface CloudSyncStripProps {
   user: User | null;
   isSyncing: boolean;
   pendingSyncCount?: number;
+  quarantinedSyncCount?: number;
   authError: string | null;
   syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
+  onExportBackup?: () => void;
+  onDiscardFailedSyncItems?: () => void;
 }
 
 export function CloudSyncStrip({
@@ -23,12 +27,17 @@ export function CloudSyncStrip({
   user,
   isSyncing,
   pendingSyncCount = 0,
+  quarantinedSyncCount = 0,
   authError,
   syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
+  onExportBackup,
+  onDiscardFailedSyncItems,
 }: CloudSyncStripProps) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
   const displayLabel = user
     ? user.displayName || user.email || 'Google Account'
     : null;
@@ -44,6 +53,12 @@ export function CloudSyncStrip({
   const showErrorBanner =
     Boolean(authError) &&
     (!isSyncPausedMessage || (Boolean(user) && !isSyncing && hasPending));
+
+  const showRecoveryActions =
+    Boolean(user) &&
+    !isSyncing &&
+    quarantinedSyncCount > 0 &&
+    Boolean(onExportBackup || onDiscardFailedSyncItems);
 
   return (
     <div className="space-y-1.5">
@@ -101,7 +116,10 @@ export function CloudSyncStrip({
             {user && hasPending && onSyncNow && !isSyncing && (
               <button
                 type="button"
-                onClick={onSyncNow}
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onSyncNow();
+                }}
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-100 whitespace-nowrap dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -149,6 +167,56 @@ export function CloudSyncStrip({
         >
           {syncNotice.message}
         </p>
+      )}
+      {showRecoveryActions && (
+        <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-[11px]">
+          {onExportBackup && (
+            <button
+              type="button"
+              onClick={onExportBackup}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300/80 bg-white px-2 py-1 font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1E19] dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3 w-3" />
+              <span>Export Backup</span>
+            </button>
+          )}
+          {onDiscardFailedSyncItems && !confirmDiscard && (
+            <button
+              type="button"
+              onClick={() => setConfirmDiscard(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-50 px-2 py-1 font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/50"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>
+                {quarantinedSyncCount === 1
+                  ? 'Discard Failed Item'
+                  : `Discard Failed Items (${quarantinedSyncCount})`}
+              </span>
+            </button>
+          )}
+          {onDiscardFailedSyncItems && confirmDiscard && (
+            <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <span>Keep local run as Local Only?</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onDiscardFailedSyncItems();
+                }}
+                className="rounded-md bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700"
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="rounded-md px-1.5 py-0.5 font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Cancel
+              </button>
+            </span>
+          )}
+        </div>
       )}
     </div>
   );

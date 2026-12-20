@@ -352,6 +352,37 @@ export async function retryTransient<T>(
   }
 }
 
+/**
+ * Run a Firestore sync operation; if it fails with permission-denied or
+ * unauthenticated, force-refresh the user's Firebase ID token once and retry.
+ */
+export async function runWithFreshTokenRetry<T>(
+  activeUser: User,
+  fn: () => Promise<T>,
+  options?: { alreadyRefreshed?: boolean }
+): Promise<T> {
+  let refreshed = Boolean(options?.alreadyRefreshed);
+  try {
+    return await retryTransient(fn);
+  } catch (err) {
+    const classified = classifySyncError(err);
+    if (
+      !refreshed &&
+      (classified.kind === 'permission_denied' || classified.kind === 'auth_missing')
+    ) {
+      refreshed = true;
+      try {
+        await activeUser.getIdToken(true);
+      } catch (tokenErr) {
+        console.warn('[ExactRun Sync] Forced token refresh failed:', classifySyncError(tokenErr).detail);
+        throw err;
+      }
+      return await fn();
+    }
+    throw err;
+  }
+}
+
 function isTopLevelWindow(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -1005,10 +1036,16 @@ export async function updateCloudRunTitle(
   const safeTitle = title.trim().slice(0, 80);
   if (!safeTitle) return;
   const path = `users/${uid}/runs/${safeId}`;
+  const runRef = doc(db, 'users', uid, 'runs', safeId);
+  let exists = false;
   try {
-    const runRef = doc(db, 'users', uid, 'runs', safeId);
     const snap = await getDoc(runRef);
-    if (!snap.exists()) return;
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!exists) return;
+  try {
     await updateDoc(runRef, {
       title: safeTitle,
       updatedAt: serverTimestamp(),
@@ -1038,10 +1075,16 @@ export async function updateCloudRunMetrics(
       : null;
   const safeCalories = Math.min(20000, Math.max(0, Math.round(patch.calories) || 0));
 
+  const runRef = doc(db, 'users', uid, 'runs', safeId);
+  let exists = false;
   try {
-    const runRef = doc(db, 'users', uid, 'runs', safeId);
     const snap = await getDoc(runRef);
-    if (!snap.exists()) return;
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!exists) return;
+  try {
     await updateDoc(runRef, {
       distanceKm: safeDistance,
       avgPaceSecPerKm: safePace,
@@ -1056,8 +1099,17 @@ export async function updateCloudRunMetrics(
 export async function deleteCloudRun(uid: string, runId: string): Promise<void> {
   const safeId = sanitizeId(runId);
   const path = `users/${uid}/runs/${safeId}`;
+  const runRef = doc(db, 'users', uid, 'runs', safeId);
+  let exists = false;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'runs', safeId));
+    const snap = await getDoc(runRef);
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!exists) return;
+  try {
+    await deleteDoc(runRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

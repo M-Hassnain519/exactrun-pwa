@@ -57,6 +57,7 @@ import {
   restoreAdClaimsFromCloud,
   restoreRunsFromCloud,
   retryTransient,
+  runWithFreshTokenRetry,
   saveAuthSessionHint,
   signInWithGoogle,
   signOutAccount,
@@ -105,7 +106,9 @@ import {
 import {
   computeAggregateStats,
   deleteRunRecord,
+  discardQuarantinedSyncOps,
   enqueueSyncOp,
+  getQuarantinedSyncOps,
   loadPendingSyncOps,
   loadRunHistory,
   recordSyncOpFailure,
@@ -227,6 +230,9 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() =>
     loadPendingSyncOps().length
+  );
+  const [quarantinedSyncCount, setQuarantinedSyncCount] = useState<number>(() =>
+    getQuarantinedSyncOps().length
   );
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<SyncNotice | null>(null);
@@ -524,6 +530,82 @@ export default function App() {
     }
   }, []);
 
+  const refreshSyncQueueCounts = useCallback((runsList?: typeof runs) => {
+    const queueOps = loadPendingSyncOps();
+    const quarantined = queueOps.filter((op) => Boolean(op.quarantined)).length;
+    setQuarantinedSyncCount(quarantined);
+    if (runsList) {
+      const queuedRunIds = new Set(queueOps.map((op) => op.runId));
+      const unqueuedPendingRuns = runsList.filter(
+        (r) => r.syncStatus === 'pending' && !queuedRunIds.has(r.id)
+      );
+      setPendingSyncCount(queueOps.length + unqueuedPendingRuns.length);
+      return queueOps.length + unqueuedPendingRuns.length;
+    }
+    setPendingSyncCount(queueOps.length);
+    return queueOps.length;
+  }, []);
+
+  const handleExportSyncBackup = useCallback(() => {
+    try {
+      const payload = {
+        exportedAtIso: new Date().toISOString(),
+        app: 'ExactRun',
+        uid: userRef.current?.uid ?? null,
+        pendingQueue: loadPendingSyncOps(),
+        runs: loadRunHistory(),
+        profile: profileRef.current,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `exactrun-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      showSyncNotice({ tone: 'success', message: 'Backup JSON exported' });
+    } catch (err) {
+      console.error('[ExactRun Sync] Failed to export backup:', err);
+      showSyncNotice({ tone: 'error', message: 'Could not export backup file.' });
+    }
+  }, [showSyncNotice]);
+
+  const handleDiscardFailedSyncItems = useCallback(() => {
+    const { discardedOps, remainingOps } = discardQuarantinedSyncOps();
+    if (discardedOps.length === 0) {
+      refreshSyncQueueCounts(loadRunHistory());
+      return;
+    }
+    const stillQueuedRunIds = new Set(remainingOps.map((op) => op.runId));
+    const localOnlyRunIds = Array.from(
+      new Set(
+        discardedOps
+          .filter((op) => op.type !== 'deleteRun' && !stillQueuedRunIds.has(op.runId))
+          .map((op) => op.runId)
+      )
+    );
+    const updatedRuns =
+      localOnlyRunIds.length > 0
+        ? updateRunsSyncStatus(localOnlyRunIds, 'local')
+        : loadRunHistory();
+    setRuns(updatedRuns);
+    const remainingCount = refreshSyncQueueCounts(updatedRuns);
+    pendingCloudSyncRef.current = remainingOps.length > 0;
+    if (remainingCount === 0) {
+      setAuthError(null);
+    }
+    showSyncNotice({
+      tone: 'success',
+      message: `Cleared ${discardedOps.length} failed ${
+        discardedOps.length === 1 ? 'item' : 'items'
+      }. Local runs kept safely on device.`,
+    });
+  }, [refreshSyncQueueCounts, showSyncNotice]);
+
   const performCloudSyncForUser = useCallback(
     async (activeUser: User, options?: { isManualRetry?: boolean }) => {
       const isManualRetry = Boolean(options?.isManualRetry);
@@ -593,21 +675,32 @@ export default function App() {
 
           try {
             if (op.type === 'deleteRun') {
-              await retryTransient(() => deleteCloudRun(activeUser.uid, op.runId));
+              await runWithFreshTokenRetry(
+                activeUser,
+                () => deleteCloudRun(activeUser.uid, op.runId),
+                { alreadyRefreshed: isManualRetry }
+              );
               removeSyncOp(op.id);
               syncedOpsCount += 1;
             } else if (op.type === 'updateTitle') {
-              await retryTransient(() => updateCloudRunTitle(activeUser.uid, op.runId, op.title));
+              await runWithFreshTokenRetry(
+                activeUser,
+                () => updateCloudRunTitle(activeUser.uid, op.runId, op.title),
+                { alreadyRefreshed: isManualRetry }
+              );
               removeSyncOp(op.id);
               syncedRunIds.add(op.runId);
               syncedOpsCount += 1;
             } else if (op.type === 'updateMetrics') {
-              await retryTransient(() =>
-                updateCloudRunMetrics(activeUser.uid, op.runId, {
-                  distanceKm: op.distanceKm,
-                  avgPaceSecPerKm: op.avgPaceSecPerKm,
-                  calories: op.calories,
-                })
+              await runWithFreshTokenRetry(
+                activeUser,
+                () =>
+                  updateCloudRunMetrics(activeUser.uid, op.runId, {
+                    distanceKm: op.distanceKm,
+                    avgPaceSecPerKm: op.avgPaceSecPerKm,
+                    calories: op.calories,
+                  }),
+                { alreadyRefreshed: isManualRetry }
               );
               removeSyncOp(op.id);
               syncedRunIds.add(op.runId);
@@ -615,7 +708,11 @@ export default function App() {
             } else if (op.type === 'upsertRun') {
               const target = runsSnapshotBeforeQueue.find((r) => r.id === op.runId);
               if (target) {
-                await retryTransient(() => syncSingleRunToCloud(activeUser.uid, target));
+                await runWithFreshTokenRetry(
+                  activeUser,
+                  () => syncSingleRunToCloud(activeUser.uid, target),
+                  { alreadyRefreshed: isManualRetry }
+                );
                 syncedRunIds.add(op.runId);
               }
               removeSyncOp(op.id);
@@ -624,7 +721,7 @@ export default function App() {
           } catch (opErr) {
             const classified = classifySyncError(opErr);
             console.error(
-              `[ExactRun Sync] Queue op failed (${op.type} / ${op.runId}):`,
+              `[ExactRun Sync] Queue op failed | op=${op.type} | runId=${op.runId} | path=${classified.path ?? 'n/a'} | code=${classified.code}`,
               classified.detail
             );
             recordSyncOpFailure(op.id, {
@@ -634,7 +731,7 @@ export default function App() {
               isRetryable: classified.isRetryable,
             });
             failedRunIds.add(op.runId);
-            failedDetails.push({ label: op.runId, error: classified });
+            failedDetails.push({ label: `${op.type}:${op.runId}`, error: classified });
 
             // Stop early if offline/auth is completely unavailable so we don't spam remaining ops
             if (classified.kind === 'auth_missing' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
@@ -647,15 +744,21 @@ export default function App() {
         const localAds = loadRewardedAdClaims();
 
         // 2. Restore remote runs & ad claims, then back up any missing local runs
-        const { mergedRuns } = await retryTransient(() =>
-          restoreRunsFromCloud(activeUser.uid, localCurrent)
+        const { mergedRuns } = await runWithFreshTokenRetry(
+          activeUser,
+          () => restoreRunsFromCloud(activeUser.uid, localCurrent),
+          { alreadyRefreshed: isManualRetry }
         );
-        const mergedAdClaims = await retryTransient(() =>
-          restoreAdClaimsFromCloud(activeUser.uid, localAds)
+        const mergedAdClaims = await runWithFreshTokenRetry(
+          activeUser,
+          () => restoreAdClaimsFromCloud(activeUser.uid, localAds),
+          { alreadyRefreshed: isManualRetry }
         );
 
-        const backupResult = await retryTransient(() =>
-          backupRunsToCloud(activeUser.uid, mergedRuns)
+        const backupResult = await runWithFreshTokenRetry(
+          activeUser,
+          () => backupRunsToCloud(activeUser.uid, mergedRuns),
+          { alreadyRefreshed: isManualRetry }
         );
         for (const item of backupResult.failed) {
           console.error(
@@ -738,6 +841,7 @@ export default function App() {
         const remainingQueue = loadPendingSyncOps();
         const finalPending = countPendingTotal(loadRunHistory());
         setPendingSyncCount(finalPending);
+        setQuarantinedSyncCount(remainingQueue.filter((op) => Boolean(op.quarantined)).length);
 
         if (finalPending === 0 && failedDetails.length === 0) {
           pendingCloudSyncRef.current = false;
@@ -792,13 +896,17 @@ export default function App() {
         }
       } catch (err) {
         const classified = classifySyncError(err);
-        console.error('[ExactRun Sync] Foreground sync failed:', classified.detail);
+        console.error(
+          `[ExactRun Sync] Foreground sync failed | path=${classified.path ?? 'n/a'} | code=${classified.code}`,
+          classified.detail
+        );
         pendingCloudSyncRef.current = classified.isRetryable;
 
         const latestRuns = loadRunHistory();
         const remainingQueue = loadPendingSyncOps();
         const pendingTotal = countPendingTotal(latestRuns);
         setPendingSyncCount(pendingTotal);
+        setQuarantinedSyncCount(remainingQueue.filter((op) => Boolean(op.quarantined)).length);
 
         if (pendingTotal > 0 || isManualRetry) {
           const msg = classified.isRetryable
@@ -2956,6 +3064,7 @@ export default function App() {
                     user={user}
                     isSyncing={isSyncing}
                     pendingSyncCount={pendingSyncCount}
+                    quarantinedSyncCount={quarantinedSyncCount}
                     authError={authError}
                     syncNotice={syncNotice}
                     onSignIn={() => void handleSignIn()}
@@ -2965,6 +3074,8 @@ export default function App() {
                         void performCloudSyncForUser(userRef.current, { isManualRetry: true });
                       }
                     }}
+                    onExportBackup={handleExportSyncBackup}
+                    onDiscardFailedSyncItems={handleDiscardFailedSyncItems}
                     onSelectRun={(run) => {
                       setSelectedRun(run);
                       setScreen('summary');
@@ -3004,6 +3115,7 @@ export default function App() {
                   user={user}
                   isSyncing={isSyncing}
                   pendingSyncCount={pendingSyncCount}
+                  quarantinedSyncCount={quarantinedSyncCount}
                   authError={authError}
                   syncNotice={syncNotice}
                   onSignIn={() => void handleSignIn()}
@@ -3013,6 +3125,8 @@ export default function App() {
                       void performCloudSyncForUser(userRef.current, { isManualRetry: true });
                     }
                   }}
+                  onExportBackup={handleExportSyncBackup}
+                  onDiscardFailedSyncItems={handleDiscardFailedSyncItems}
                   onOpenDemo={() => setShowIntro(true)}
                   isActiveTab={isActive}
                 />

@@ -18,16 +18,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isOwner(userId) {
-      return isVerifiedEmail() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isOptionalPositiveNumber(val, maxVal) {
@@ -275,7 +271,7 @@ service cloud.firestore {
         allow get: if isValidId(userId)
           && isValidId(runId)
           && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid;
@@ -357,7 +353,7 @@ service cloud.firestore {
         allow get: if isValidId(userId)
           && isValidId(claimId)
           && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid;
@@ -378,8 +374,8 @@ service cloud.firestore {
     }
 
     match /leaderboard/{userId} {
-      allow get: if isValidId(userId) && isVerifiedEmail();
-      allow list: if isVerifiedEmail()
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn()
         && resource.data.leaderboardUnlocked == true
         && resource.data.weeklyPoints >= 0
         && resource.data.weeklyPoints <= 700;

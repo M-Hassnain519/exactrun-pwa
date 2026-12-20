@@ -40,11 +40,14 @@ interface ProfileScreenProps {
   user: User | null;
   isSyncing: boolean;
   pendingSyncCount?: number;
+  quarantinedSyncCount?: number;
   authError: string | null;
   syncNotice?: SyncNotice | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow?: () => void;
+  onExportBackup?: () => void;
+  onDiscardFailedSyncItems?: () => void;
   onOpenDemo: () => void;
   isActiveTab?: boolean;
 }
@@ -70,11 +73,14 @@ export function ProfileScreen({
   user,
   isSyncing,
   pendingSyncCount = 0,
+  quarantinedSyncCount = 0,
   authError,
   syncNotice = null,
   onSignIn,
   onSignOut,
   onSyncNow,
+  onExportBackup,
+  onDiscardFailedSyncItems,
   onOpenDemo,
   isActiveTab = true,
 }: ProfileScreenProps) {
@@ -174,11 +180,14 @@ export function ProfileScreen({
         user={user}
         isSyncing={isSyncing}
         pendingSyncCount={pendingSyncCount}
+        quarantinedSyncCount={quarantinedSyncCount}
         authError={authError}
         syncNotice={syncNotice}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         onSyncNow={onSyncNow}
+        onExportBackup={onExportBackup}
+        onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
