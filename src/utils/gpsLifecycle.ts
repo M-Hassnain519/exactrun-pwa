@@ -91,3 +91,29 @@ export function getNextSecondTickDelayMs(elapsedMs: number): number {
 export function sanitizeAltitude(altitude: number | null | undefined): number | null {
   return typeof altitude === 'number' && Number.isFinite(altitude) ? altitude : null;
 }
+
+/**
+ * Safely normalizes an optional GNSS Doppler speed (m/s) to a finite non-negative number or null.
+ * Rejects negative, NaN, and Infinity values so callers fall back cleanly to position deltas.
+ */
+export function sanitizeDopplerSpeed(speed: number | null | undefined): number | null {
+  if (typeof speed !== 'number' || !Number.isFinite(speed) || speed < 0) {
+    return null;
+  }
+  return speed;
+}
+
+/**
+ * Safely normalizes an optional GNSS heading (degrees [0, 360)) to a finite bearing or null.
+ */
+export function sanitizeHeading(heading: number | null | undefined): number | null {
+  if (
+    typeof heading !== 'number' ||
+    !Number.isFinite(heading) ||
+    heading < 0 ||
+    heading >= 360
+  ) {
+    return null;
+  }
+  return heading;
+}

@@ -21,6 +21,44 @@ const MAX_IDLE_GAP_MS = 15_000;
 const MIN_ACTIVE_GAP_SPEED_MPS = 0.35;
 const REANCHOR_MIN_GAP_MS = 3_000;
 const REANCHOR_MAX_CREDIT_SPEED_MPS = 8.0; // ~2:05 /km realistic gap recovery ceiling
+const LARGE_REANCHOR_DISTANCE_M = 100;
+const LARGE_REANCHOR_MAX_HEADING_DIFF_DEG = 75;
+const DOPPLER_STATIONARY_MAX_MPS = 0.35; // < 1.26 km/h secondary stationary confirmation
+const DRIFT_LOOP_MAX_WINDOW_SEC = 180; // Keep stationary loop protection active across long red-light stops
+
+export interface ProcessReadingOptions {
+  speed?: number | null;
+  heading?: number | null;
+}
+
+function bearingDegrees(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toDeg = (rad: number) => (rad * 180) / Math.PI;
+  const p1 = toRad(lat1);
+  const p2 = toRad(lat2);
+  const dLng = toRad(lng2 - lng1);
+  const y = Math.sin(dLng) * Math.cos(p2);
+  const x =
+    Math.cos(p1) * Math.sin(p2) -
+    Math.sin(p1) * Math.cos(p2) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function angleDiffDegrees(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+function normalizeDopplerSpeed(speed: number | null | undefined): number | null {
+  return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0
+    ? speed
+    : null;
+}
 
 export interface KalmanSnapshot {
   lat: number | null;
@@ -508,7 +546,15 @@ export class AntiDriftProcessor {
             if (
               anchorGapMs >= REANCHOR_MIN_GAP_MS &&
               anchorSpeedMps <= REANCHOR_MAX_CREDIT_SPEED_MPS &&
-              anchorDistM <= 400
+              anchorDistM <= 400 &&
+              this.isLargeJumpConsistent(
+                this.lastAcceptedPoint.lat,
+                this.lastAcceptedPoint.lng,
+                rawLat,
+                rawLng,
+                anchorDistM,
+                anchorSpeedMps
+              )
             ) {
               creditedDeltaM = anchorDistM;
               this.totalDistanceMeters += anchorDistM;
@@ -554,13 +600,158 @@ export class AntiDriftProcessor {
     return null;
   }
 
+  /**
+   * Estimates recent established running bearing & speed from the last few accepted route points.
+   * Used only as a consistency check before crediting large (>100m) jumps/re-anchors.
+   */
+  private getRecentMotionBaseline(): {
+    bearingDeg: number | null;
+    speedMps: number | null;
+  } {
+    const len = this.acceptedRoute.length;
+    if (len < 3) {
+      return { bearingDeg: null, speedMps: null };
+    }
+    const endIdx = len - 1;
+    const startIdx = Math.max(0, endIdx - 6);
+    const startPt = this.acceptedRoute[startIdx];
+    const endPt = this.acceptedRoute[endIdx];
+    const spanDistM = haversineMeters(startPt.lat, startPt.lng, endPt.lat, endPt.lng);
+    const spanSec = (endPt.timestamp - startPt.timestamp) / 1000;
+    if (spanDistM < 15 || spanSec < 3) {
+      return { bearingDeg: null, speedMps: null };
+    }
+    let pathDistM = 0;
+    for (let i = startIdx + 1; i <= endIdx; i++) {
+      pathDistM += haversineMeters(
+        this.acceptedRoute[i - 1].lat,
+        this.acceptedRoute[i - 1].lng,
+        this.acceptedRoute[i].lat,
+        this.acceptedRoute[i].lng
+      );
+    }
+    // Only trust baseline bearing when recent motion is reasonably directional
+    const straightness = pathDistM > 0 ? spanDistM / pathDistM : 0;
+    const bearingDeg =
+      straightness >= 0.75
+        ? bearingDegrees(startPt.lat, startPt.lng, endPt.lat, endPt.lng)
+        : null;
+    const speedMps = spanSec > 0 ? pathDistM / spanSec : null;
+    return {
+      bearingDeg,
+      speedMps:
+        speedMps !== null && Number.isFinite(speedMps) && speedMps >= 1.2 && speedMps <= 10.0
+          ? speedMps
+          : null,
+    };
+  }
+
+  /**
+   * Validates whether a large (>100m) gap jump/re-anchor is consistent with recent
+   * heading and running speed so parallel-street snaps and brief vehicle hops are not credited.
+   */
+  private isLargeJumpConsistent(
+    fromLat: number,
+    fromLng: number,
+    toLat: number,
+    toLng: number,
+    distM: number,
+    jumpSpeedMps: number
+  ): boolean {
+    if (distM <= LARGE_REANCHOR_DISTANCE_M) {
+      return true;
+    }
+    const baseline = this.getRecentMotionBaseline();
+    if (baseline.bearingDeg !== null) {
+      const jumpBearing = bearingDegrees(fromLat, fromLng, toLat, toLng);
+      if (angleDiffDegrees(baseline.bearingDeg, jumpBearing) > LARGE_REANCHOR_MAX_HEADING_DIFF_DEG) {
+        return false;
+      }
+    }
+    if (baseline.speedMps !== null) {
+      const maxConsistentSpeed = Math.min(
+        REANCHOR_MAX_CREDIT_SPEED_MPS,
+        Math.max(5.5, baseline.speedMps * 1.9)
+      );
+      if (jumpSpeedMps > maxConsistentSpeed) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Detects compact 2–4 point stationary multipath oscillations/loops (e.g., 2-point ping-pong,
+   * 3-point triangle, 4-point box jitter) without rejecting curves, turns, or steady jogging.
+   */
+  private isCompactDriftLoop(
+    smoothedPoint: GpsPoint,
+    accuracy: number,
+    timestamp: number,
+    dopplerSpeedMps: number | null
+  ): boolean {
+    // If GNSS Doppler confirms steady forward running, never reject as stationary loop drift
+    if (dopplerSpeedMps !== null && dopplerSpeedMps >= 1.5) {
+      return false;
+    }
+    const len = this.acceptedRoute.length;
+    if (len < 2) {
+      return false;
+    }
+    const envelopeM = Math.max(12.0, accuracy * 1.25);
+    const returnTolM = Math.max(5.5, accuracy * 0.65);
+    const maxK = Math.min(4, len);
+
+    for (let k = 2; k <= maxK; k++) {
+      const prevK = this.acceptedRoute[len - k];
+      const windowSec = (timestamp - prevK.timestamp) / 1000;
+      if (windowSec <= 0 || windowSec > DRIFT_LOOP_MAX_WINDOW_SEC) {
+        continue;
+      }
+
+      const distToPrevK = haversineMeters(
+        prevK.lat,
+        prevK.lng,
+        smoothedPoint.lat,
+        smoothedPoint.lng
+      );
+      if (distToPrevK >= returnTolM) {
+        continue;
+      }
+
+      let maxOffsetFromPrevK = distToPrevK;
+      let pathMeters = 0;
+      let prevPt = prevK;
+      for (let i = len - k + 1; i < len; i++) {
+        const pt = this.acceptedRoute[i];
+        pathMeters += haversineMeters(prevPt.lat, prevPt.lng, pt.lat, pt.lng);
+        const offset = haversineMeters(prevK.lat, prevK.lng, pt.lat, pt.lng);
+        if (offset > maxOffsetFromPrevK) {
+          maxOffsetFromPrevK = offset;
+        }
+        prevPt = pt;
+      }
+      pathMeters += haversineMeters(prevPt.lat, prevPt.lng, smoothedPoint.lat, smoothedPoint.lng);
+
+      if (
+        maxOffsetFromPrevK <= envelopeM &&
+        pathMeters >= Math.max(6.0, distToPrevK * 2.2)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   processReading(
     rawLat: number,
     rawLng: number,
     accuracy: number,
-    timestamp: number
+    timestamp: number,
+    options?: ProcessReadingOptions
   ): ProcessReadingResult {
     this.stats.totalReadings += 1;
+    const dopplerSpeedMps = normalizeDopplerSpeed(options?.speed);
 
     // Anti-spoof sanity check: reject non-finite, out-of-range, non-positive accuracy, or (0, 0) Null Island fixes
     if (!Number.isFinite(timestamp) || !isValidGpsCoordinate(rawLat, rawLng, accuracy)) {
@@ -811,6 +1002,47 @@ export class AntiDriftProcessor {
       }
     }
 
+    // Optional Doppler secondary stationary confirmation (only when valid non-negative speed < 0.35 m/s
+    // and displacement stays inside plausible multipath jitter — never overrides sustained real movement)
+    if (
+      dopplerSpeedMps !== null &&
+      dopplerSpeedMps < DOPPLER_STATIONARY_MAX_MPS &&
+      accuracy > 3.0 &&
+      deltaMeters < Math.max(12.0, accuracy * 1.1)
+    ) {
+      this.pendingBreakout = null;
+      if (accuracy <= MAX_ACCEPTED_ACCURACY_M) {
+        this.lastStationaryFixTimestamp = timestamp;
+      }
+      this.stats.rejectedMicroJump += 1;
+      return {
+        accepted: false,
+        rejectionReason: 'micro_jump',
+        signalQuality: quality,
+        deltaMeters: 0,
+        totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
+        currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
+      };
+    }
+
+    // Extended 2–4 point compact drift-loop guard (blocks stationary ping-pong, triangle, and box oscillations
+    // without blocking steady jogging, curved track routes, or Doppler-confirmed running turns)
+    if (this.isCompactDriftLoop(smoothedPoint, accuracy, timestamp, dopplerSpeedMps)) {
+      this.stats.rejectedMicroJump += 1;
+      return {
+        accepted: false,
+        rejectionReason: 'micro_jump',
+        signalQuality: quality,
+        deltaMeters: 0,
+        totalDistanceMeters: this.totalDistanceMeters,
+        movingTimeSec: this.getMovingTimeSec(),
+        currentPaceSecPerKm: this.computeCurrentPace(timestamp),
+        avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
+      };
+    }
+
     // Stationary Breakout Confirmation: after >= 4s idle, confirm small borderline hops
     // with one follow-up reading so single stationary jitter hops don't add false distance,
     // while genuine slow walks / sprint starts confirm immediately on the next reading with 0 lost meters.
@@ -840,8 +1072,20 @@ export class AntiDriftProcessor {
       }
     }
 
-    // Layer 3b: Speed Gate (Kalman NOT mutated on reject; fast re-anchor if 2 accurate fixes agree)
-    if (effectiveSpeedMps > maxSpeed) {
+    // Layer 3b: Speed Gate & >100m Jump Consistency Gate (Kalman NOT mutated on reject;
+    // fast re-anchor if 2 accurate fixes agree, with heading/speed check before crediting >100m chords)
+    const isInconsistentLargeJump =
+      deltaMeters > LARGE_REANCHOR_DISTANCE_M &&
+      !this.isLargeJumpConsistent(
+        this.lastAcceptedPoint.lat,
+        this.lastAcceptedPoint.lng,
+        smoothedPoint.lat,
+        smoothedPoint.lng,
+        deltaMeters,
+        effectiveSpeedMps
+      );
+
+    if (effectiveSpeedMps > maxSpeed || isInconsistentLargeJump) {
       const recovered = this.tryRecoverReanchor(
         rawLat,
         rawLng,

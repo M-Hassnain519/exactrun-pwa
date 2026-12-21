@@ -17,6 +17,8 @@ export interface GpsReading {
   accuracy: number;
   timestamp: number;
   altitude?: number | null;
+  speed?: number | null;
+  heading?: number | null;
 }
 
 export interface GpsPoint {

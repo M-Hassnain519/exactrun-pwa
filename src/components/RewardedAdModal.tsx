@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Award,
   CheckCircle2,
   RefreshCw,
   ShieldAlert,
   Timer,
-  X,
 } from 'lucide-react';
 import {
   hasNativeAdBridge,
@@ -22,6 +20,7 @@ import AdsterraBanner300x250, {
   BannerFailureReason,
   BannerStatus,
 } from './AdsterraBanner300x250';
+import { Button, Dialog } from './ui';
 
 interface RewardedAdModalProps {
   session: RewardedAdSession;
@@ -71,7 +70,6 @@ export function RewardedAdModal({
     []
   );
 
-  // Reset modal-local transient state whenever a new rewarded ad session starts.
   useEffect(() => {
     setRemainingMs(
       Math.max(
@@ -96,11 +94,6 @@ export function RewardedAdModal({
 
   useEffect(() => {
     if (!canRender) return;
-
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
 
     const stopInterval = () => {
       if (intervalIdRef.current !== null) {
@@ -129,21 +122,11 @@ export function RewardedAdModal({
       }
     };
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onCancelEarlyRef.current();
-      }
-    };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       stopInterval();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
     };
   }, [
     canRender,
@@ -195,7 +178,9 @@ export function RewardedAdModal({
           `Daily rewarded ad limit reached (${dailyMaxAds}/${dailyMaxAds}). Resets at midnight.`
         );
       } else {
-        setClaimError('This reward session is no longer valid. Please close and try again.');
+        setClaimError(
+          'This reward session is no longer valid. Please close and try again.'
+        );
       }
       return;
     }
@@ -233,144 +218,120 @@ export function RewardedAdModal({
     return 'No ad fill available · Fallback timer active.';
   })();
 
-  const modalContent = (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-900/70 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Rewarded Ad Bonus"
+  return (
+    <Dialog
+      title="Rewarded Ad Bonus"
+      subtitle={`${modeSubtitle} · +${session.rewardPoints} pts · Today ${todayAdsWatched} / ${dailyMaxAds}`}
+      ariaLabel="Rewarded Ad Bonus"
+      closeLabel={
+        isCompleted ? 'Close ad dialog' : 'Cancel ad early without reward'
+      }
+      closeOnBackdrop={false}
+      maxWidth="md"
+      onClose={() => onCancelEarlyRef.current()}
+      bodyClassName="space-y-4 p-5"
     >
-      <div className="relative z-[1] flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#DCE7E2] bg-white px-5 py-3.5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          <div>
-            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-[#F4FAF7]">
-              Rewarded Ad Bonus
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-[#8FA89F]">
-              {modeSubtitle} · +{session.rewardPoints} pts · Today {todayAdsWatched} / {dailyMaxAds}
-            </p>
+      {/* Fixed 300x250 Ad Slot (zero layout shift) */}
+      <div className="space-y-2">
+        <AdsterraBanner300x250
+          enabled
+          reserveSlot
+          retryAttempt={retryAttempt}
+          isLiveSdkConfigured={isLiveSdkConfigured}
+          onStatusChange={handleBannerStatusChange}
+        />
+
+        {adStatus === 'failed' && !isCompleted && (
+          <div className="flex items-center justify-center">
+            <Button variant="outline" size="sm" onClick={handleRetryAd}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry Ad (keeps timer running)</span>
+            </Button>
           </div>
-
-          <button
-            type="button"
-            onClick={onCancelEarly}
-            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-[#8FA89F] dark:hover:bg-[#132922] dark:hover:text-white"
-            aria-label={isCompleted ? 'Close ad dialog' : 'Cancel ad early without reward'}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="space-y-4 overflow-y-auto overscroll-contain bg-white p-5 dark:bg-[#0D1E19]">
-          {/* Fixed 300x250 Ad Slot (zero layout shift) */}
-          <div className="space-y-2">
-            <AdsterraBanner300x250
-              enabled
-              reserveSlot
-              retryAttempt={retryAttempt}
-              isLiveSdkConfigured={isLiveSdkConfigured}
-              onStatusChange={handleBannerStatusChange}
-            />
-
-            {adStatus === 'failed' && !isCompleted && (
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={handleRetryAd}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE7E2] bg-white px-3 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-[#F4F8F6] hover:text-slate-900 dark:border-[#1A352C] dark:bg-[#091612] dark:text-[#CBE0D8] dark:hover:bg-[#132922] dark:hover:text-white"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Retry Ad (keeps timer running)</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Viewing / Fallback Timer & Progress */}
-          <div className="rounded-xl border border-[#DCE7E2] bg-[#F4F8F6] px-4 py-3 dark:border-[#1A352C] dark:bg-[#091612]">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-                {isCompleted ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <Timer className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                )}
-                <span>
-                  {isCompleted
-                    ? `Completed (${totalSec}s)`
-                    : adStatus === 'loaded'
-                      ? `Viewing ad (${totalSec}s)`
-                      : `Fallback timer (${totalSec}s)`}
-                </span>
-              </span>
-              <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
-                {isCompleted ? 'Ready' : `${remainingSec}s`}
-              </span>
-            </div>
-
-            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-emerald-600 transition-[width] duration-150 dark:bg-emerald-500"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-
-            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-              {isCompleted
-                ? `Tap Claim below to add +${session.rewardPoints} bonus points to Total & Weekly Points.`
-                : `Keep this window open for ${remainingSec}s to unlock +${session.rewardPoints} bonus points.`}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {statusLine}
-            </p>
-          </div>
-
-          {!isCompleted && (
-            <div className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                Closing before the timer reaches 0s awards 0 points and does not use your daily ad allowance.
-              </span>
-            </div>
-          )}
-
-          {claimError && (
-            <p className="text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
-              {claimError}
-            </p>
-          )}
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={onCancelEarly}
-              className="flex min-h-[46px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              {isCompleted ? 'Cancel (No Reward)' : 'Close Early (No Reward)'}
-            </button>
-
-            <button
-              type="button"
-              disabled={!isCompleted}
-              onClick={handleClaim}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-            >
-              <Award className="h-4 w-4" />
-              <span>
-                {isCompleted
-                  ? `Claim +${session.rewardPoints} Points`
-                  : `Wait ${remainingSec}s...`}
-              </span>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
-    </div>
+
+      {/* Viewing / Fallback Timer & Progress */}
+      <div className="rounded-er-md border border-er-border bg-er-surface-alt px-4 py-3">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-er-primary">
+            {isCompleted ? (
+              <CheckCircle2
+                className="h-4 w-4 text-er-success-fg"
+                aria-hidden="true"
+              />
+            ) : (
+              <Timer
+                className="h-4 w-4 text-er-brand-soft-fg"
+                aria-hidden="true"
+              />
+            )}
+            <span>
+              {isCompleted
+                ? `Completed (${totalSec}s)`
+                : adStatus === 'loaded'
+                  ? `Viewing ad (${totalSec}s)`
+                  : `Fallback timer (${totalSec}s)`}
+            </span>
+          </span>
+          <span className="er-metric text-sm">
+            {isCompleted ? 'Ready' : `${remainingSec}s`}
+          </span>
+        </div>
+
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-er-surface-muted">
+          <div
+            className="h-full rounded-full bg-er-brand transition-[width] duration-150"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        <p className="mt-2 text-xs text-er-secondary">
+          {isCompleted
+            ? `Tap Claim below to add +${session.rewardPoints} bonus points to Total & Weekly Points.`
+            : `Keep this window open for ${remainingSec}s to unlock +${session.rewardPoints} bonus points.`}
+        </p>
+        <p className="er-caption mt-1">{statusLine}</p>
+      </div>
+
+      {!isCompleted && (
+        <div className="flex items-start gap-2 text-xs text-er-muted">
+          <ShieldAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-er-warning-fg"
+            aria-hidden="true"
+          />
+          <span>
+            Closing before the timer reaches 0s awards 0 points and does not use your daily ad allowance.
+          </span>
+        </div>
+      )}
+
+      {claimError && (
+        <p className="text-xs font-medium text-er-error-fg" role="alert">
+          {claimError}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <Button variant="outline" size="md" onClick={onCancelEarly} className="text-xs">
+          {isCompleted ? 'Cancel (No Reward)' : 'Close Early (No Reward)'}
+        </Button>
+
+        <Button
+          variant="primary"
+          size="md"
+          disabled={!isCompleted}
+          onClick={handleClaim}
+          className="text-xs"
+        >
+          <Award className="h-4 w-4" aria-hidden="true" />
+          <span>
+            {isCompleted
+              ? `Claim +${session.rewardPoints} Points`
+              : `Wait ${remainingSec}s...`}
+          </span>
+        </Button>
+      </div>
+    </Dialog>
   );
-
-  return typeof document !== 'undefined'
-    ? createPortal(modalContent, document.body)
-    : modalContent;
 }
-

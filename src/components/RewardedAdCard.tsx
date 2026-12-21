@@ -19,6 +19,7 @@ import {
   REWARDED_AD_POINTS,
 } from '../utils/gamification';
 import { RewardedAdModal } from './RewardedAdModal';
+import { Button, Card, Divider } from './ui';
 
 interface RewardedAdCardProps {
   todayAdsWatched: number;
@@ -143,58 +144,63 @@ export function RewardedAdCard({
 
   return (
     <>
-      <section
+      <Card
+        as="section"
         aria-label="Earn bonus points with rewarded ads"
-        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
+        padding="lg"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <Gift className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Earn Bonus Points
-              </h2>
+              <Gift
+                className="h-4 w-4 shrink-0 text-er-brand-soft-fg"
+                aria-hidden="true"
+              />
+              <h2 className="er-section-title">Earn Bonus Points</h2>
             </div>
-            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            <p className="text-xs leading-relaxed text-er-muted">
               Optional rewarded ad · +{REWARDED_AD_POINTS} pts per ad (max 3/day, +
               {DAILY_AD_POINTS_CAP} pts/day) added to Total &amp; Weekly Points.
               Separate from your 50 pts/day running cap and +5 streak bonus.
             </p>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
             disabled={adCapReached}
             onClick={() => void handleStartRewardedAd()}
-            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap dark:disabled:bg-slate-800 dark:disabled:text-slate-400"
+            className="text-xs"
           >
-            <Tv className="h-4 w-4" />
+            <Tv className="h-4 w-4" aria-hidden="true" />
             <span>
               {adCapReached
                 ? `Daily Limit Reached (${MAX_REWARDED_ADS_PER_DAY}/${MAX_REWARDED_ADS_PER_DAY})`
                 : `Watch Ad (+${REWARDED_AD_POINTS} pts)`}
             </span>
-          </button>
+          </Button>
         </div>
 
-        <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+        <Divider className="my-4" />
+
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+            <span className="font-mono font-semibold tabular-nums text-er-primary">
               {todayAdsWatched} / {MAX_REWARDED_ADS_PER_DAY} ads watched today
             </span>
-            <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            <span className="font-mono font-semibold tabular-nums text-er-brand-soft-fg">
               +{todayAdPoints} / +{DAILY_AD_POINTS_CAP} pts today
             </span>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-er-surface-muted">
             <div
-              className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+              className="h-full rounded-full bg-er-brand transition-all"
               style={{ width: `${adProgressPct}%` }}
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 er-caption">
             <span>
               {adCapReached
                 ? 'Daily ad limit reached · Resets automatically at midnight'
@@ -211,8 +217,8 @@ export function RewardedAdCard({
             <p
               className={`pt-1 text-xs font-medium ${
                 adFeedback.type === 'success'
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'text-er-success-fg'
+                  : 'text-er-secondary'
               }`}
               role="status"
             >
@@ -220,7 +226,7 @@ export function RewardedAdCard({
             </p>
           )}
         </div>
-      </section>
+      </Card>
 
       {activeAdSession && (
         <RewardedAdModal

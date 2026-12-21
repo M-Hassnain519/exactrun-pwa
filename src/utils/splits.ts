@@ -79,3 +79,43 @@ export function formatHalfKmMarkLabel(split: SplitRecord): string {
   }
   return `${(split.kmIndex * 0.5).toFixed(2)} km`;
 }
+
+/**
+ * Computes a monotonic cumulative split timestamp interpolated linearly between
+ * prevDistMeters and newDistMeters, clamped so cumulative split duration never exceeds
+ * actual active elapsed time (preventing negative partial durations after rapid crossings).
+ */
+export function computeInterpolatedSplitMark(params: {
+  markMeters: number;
+  prevDistMeters: number;
+  newDistMeters: number;
+  prevElapsedSec: number;
+  nowElapsedSec: number;
+  lastSplitElapsedSec: number;
+}): { markElapsedSec: number; splitDurationSec: number } {
+  const {
+    markMeters,
+    prevDistMeters,
+    newDistMeters,
+    prevElapsedSec,
+    nowElapsedSec,
+    lastSplitElapsedSec,
+  } = params;
+
+  const distSpanM = Math.max(0.01, newDistMeters - prevDistMeters);
+  const timeSpanSec = Math.max(0, nowElapsedSec - prevElapsedSec);
+  const rawInterp =
+    newDistMeters <= prevDistMeters
+      ? nowElapsedSec
+      : prevElapsedSec +
+        Math.min(1, Math.max(0, (markMeters - prevDistMeters) / distSpanM)) *
+          timeSpanSec;
+
+  const safeNow = Math.max(lastSplitElapsedSec, nowElapsedSec);
+  const minMark =
+    safeNow - lastSplitElapsedSec >= 1 ? lastSplitElapsedSec + 1 : lastSplitElapsedSec;
+  const markElapsedSec = Math.min(safeNow, Math.max(minMark, rawInterp));
+  const splitDurationSec = Math.max(1, markElapsedSec - lastSplitElapsedSec);
+
+  return { markElapsedSec, splitDurationSec };
+}

@@ -101,12 +101,16 @@ import {
 } from './utils/profile';
 import {
   clearActiveRunSession,
+  computeRestoredTiming,
   loadActiveRunSession,
   saveActiveRunSession,
 } from './utils/activeSession';
+import { computeInterpolatedSplitMark } from './utils/splits';
 import {
   getNextSecondTickDelayMs,
   sanitizeAltitude,
+  sanitizeDopplerSpeed,
+  sanitizeHeading,
   shouldPersistRoutineSnapshot,
   shouldRestartWatchdog,
   shouldRunGpsWatch,
@@ -177,6 +181,9 @@ function buildDefaultRunTitle(goal: RunGoalConfig, targetKm: number | null): str
 
 export default function App() {
   const [restoredSession] = useState(() => loadActiveRunSession());
+  const [restoredTiming] = useState(() =>
+    restoredSession ? computeRestoredTiming(restoredSession) : null
+  );
 
   const [screen, setScreen] = useState<AppScreen>(() =>
     restoredSession ? 'live' : 'calibration'
@@ -287,18 +294,9 @@ export default function App() {
   const [distanceMeters, setDistanceMeters] = useState(() =>
     restoredSession ? restoredSession.processor.totalDistanceMeters : 0
   );
-  const [elapsedSec, setElapsedSec] = useState(() => {
-    if (!restoredSession) return 0;
-    let totalMs = restoredSession.accumulatedActiveMs;
-    if (
-      !restoredSession.isPaused &&
-      !restoredSession.isAutoPaused &&
-      restoredSession.activeSegmentStartMs !== null
-    ) {
-      totalMs += Math.max(0, Date.now() - restoredSession.activeSegmentStartMs);
-    }
-    return Math.max(0, totalMs / 1000);
-  });
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    restoredTiming ? restoredTiming.elapsedSec : 0
+  );
   const [totalElapsedSec, setTotalElapsedSec] = useState(() => {
     if (!restoredSession) return 0;
     const startMs =
@@ -399,10 +397,10 @@ export default function App() {
   );
   const firedSplitCuesRef = useRef<Set<string>>(new Set());
   const accumulatedActiveMsRef = useRef(
-    restoredSession ? restoredSession.accumulatedActiveMs : 0
+    restoredTiming ? restoredTiming.accumulatedActiveMs : 0
   );
   const activeSegmentStartMsRef = useRef<number | null>(
-    restoredSession ? restoredSession.activeSegmentStartMs : null
+    restoredTiming ? restoredTiming.activeSegmentStartMs : null
   );
   const lastRecordedKmRef = useRef(
     restoredSession ? restoredSession.lastRecordedKm : 0
@@ -1166,10 +1164,10 @@ export default function App() {
   }, []);
 
   const evaluateGoalAndIntervals = useCallback(
-    (currentDistMeters: number, currentElapsedSec: number) => {
-      if (screenRef.current !== 'live') return;
+    (currentDistMeters: number, currentElapsedSec: number): boolean => {
+      if (screenRef.current !== 'live') return false;
       const goal = goalConfigRef.current;
-      if (goal.mode === 'free') return;
+      if (goal.mode === 'free') return false;
 
       if (
         (goal.mode === 'distance' || goal.mode === 'target_pace') &&
@@ -1187,7 +1185,7 @@ export default function App() {
           spokenText: `Target distance ${goal.targetDistanceKm.toFixed(1)} kilometers reached.`,
         });
         persistCurrentRunSnapshot(true);
-        return;
+        return true;
       }
 
       if (
@@ -1206,7 +1204,7 @@ export default function App() {
           spokenText: 'Time goal complete. Great run!',
         });
         persistCurrentRunSnapshot(true);
-        return;
+        return true;
       }
 
       if (goal.mode === 'intervals' && intervalStateRef.current) {
@@ -1233,6 +1231,7 @@ export default function App() {
               spokenText: 'Intervals complete. Great workout!',
             });
             persistCurrentRunSnapshot(true);
+            return true;
           } else {
             const nextState: IntervalLiveState = {
               ...st,
@@ -1250,6 +1249,7 @@ export default function App() {
               spokenText: `Interval ${st.round} complete. Rest ${restSec} seconds.`,
             });
             persistCurrentRunSnapshot(true);
+            return true;
           }
         } else if (
           st.phase === 'rest' &&
@@ -1273,8 +1273,10 @@ export default function App() {
             spokenText: `Rest complete. Start interval ${nextRound} of ${st.totalRounds}.`,
           });
           persistCurrentRunSnapshot(true);
+          return true;
         }
       }
+      return false;
     },
     [persistCurrentRunSnapshot]
   );
@@ -1469,7 +1471,11 @@ export default function App() {
         reading.lat,
         reading.lng,
         reading.accuracy,
-        reading.timestamp
+        reading.timestamp,
+        {
+          speed: reading.speed,
+          heading: reading.heading,
+        }
       );
 
       setDistanceMeters(result.totalDistanceMeters);
@@ -1499,16 +1505,10 @@ export default function App() {
             ? nowElapsedSec / (newDistMeters / 1000)
             : null);
 
-        const distSpanM = Math.max(0.01, newDistMeters - prevDistMeters);
-        const timeSpanSec = Math.max(0, nowElapsedSec - prevElapsedSec);
-        const interpolateMarkElapsed = (targetMeters: number): number => {
-          if (newDistMeters <= prevDistMeters) return nowElapsedSec;
-          const frac = Math.min(
-            1,
-            Math.max(0, (targetMeters - prevDistMeters) / distSpanM)
-          );
-          return prevElapsedSec + frac * timeSpanSec;
-        };
+        const goalOrIntervalCueFired = evaluateGoalAndIntervals(
+          newDistMeters,
+          nowElapsedSec
+        );
 
         // Check for completed 500m (0.50 km) splits (supports multi-split batch catch-up)
         const completedHalfKm = Math.floor(newDistMeters / 500);
@@ -1518,22 +1518,23 @@ export default function App() {
           while (lastRecordedHalfKmRef.current < completedHalfKm) {
             const nextHalfIdx = lastRecordedHalfKmRef.current + 1;
             const markMeters = nextHalfIdx * 500;
-            const markElapsed = Math.max(
-              lastHalfKmSplitElapsedSecRef.current + 1,
-              interpolateMarkElapsed(markMeters)
-            );
-            const halfSplitDur = Math.max(
-              1,
-              markElapsed - lastHalfKmSplitElapsedSecRef.current
-            );
+            const { markElapsedSec, splitDurationSec: halfSplitDur } =
+              computeInterpolatedSplitMark({
+                markMeters,
+                prevDistMeters,
+                newDistMeters,
+                prevElapsedSec,
+                nowElapsedSec,
+                lastSplitElapsedSec: lastHalfKmSplitElapsedSecRef.current,
+              });
             const newHalfSplit: SplitRecord = {
               kmIndex: nextHalfIdx,
               splitDurationSec: halfSplitDur,
-              cumulativeDurationSec: markElapsed,
+              cumulativeDurationSec: markElapsedSec,
               paceSecPerKm: halfSplitDur / 0.5,
             };
             lastRecordedHalfKmRef.current = nextHalfIdx;
-            lastHalfKmSplitElapsedSecRef.current = markElapsed;
+            lastHalfKmSplitElapsedSecRef.current = markElapsedSec;
             splits500mRef.current = [...splits500mRef.current, newHalfSplit];
             latestHalfSplit = newHalfSplit;
           }
@@ -1545,16 +1546,18 @@ export default function App() {
               firedSplitCuesRef.current.add(cueKey);
               paceCoachRef.current.markPriorityCue(nowMs);
               showSplitNotification(latestHalfSplit);
-              triggerSplitCue({
-                enabled: voiceAlertsEnabledRef.current,
-                interval: '500m',
-                cueMode: splitAlertCueModeRef.current,
-                splitIndex: latestHalfSplit.kmIndex,
-                cumulativeDurationSec: latestHalfSplit.cumulativeDurationSec,
-                splitPaceSecPerKm: latestHalfSplit.paceSecPerKm,
-                avgPaceSecPerKm: avgPaceNow,
-                cumulativeDistanceKm: newDistMeters / 1000,
-              });
+              if (!goalOrIntervalCueFired) {
+                triggerSplitCue({
+                  enabled: voiceAlertsEnabledRef.current,
+                  interval: '500m',
+                  cueMode: splitAlertCueModeRef.current,
+                  splitIndex: latestHalfSplit.kmIndex,
+                  cumulativeDurationSec: latestHalfSplit.cumulativeDurationSec,
+                  splitPaceSecPerKm: latestHalfSplit.paceSecPerKm,
+                  avgPaceSecPerKm: avgPaceNow,
+                  cumulativeDistanceKm: newDistMeters / 1000,
+                });
+              }
             }
           }
         }
@@ -1568,22 +1571,23 @@ export default function App() {
           while (lastRecordedKmRef.current < completedKm) {
             const nextKm = lastRecordedKmRef.current + 1;
             const markMeters = nextKm * 1000;
-            const markElapsed = Math.max(
-              lastSplitElapsedSecRef.current + 1,
-              interpolateMarkElapsed(markMeters)
-            );
-            const splitDur = Math.max(
-              1,
-              markElapsed - lastSplitElapsedSecRef.current
-            );
+            const { markElapsedSec, splitDurationSec: splitDur } =
+              computeInterpolatedSplitMark({
+                markMeters,
+                prevDistMeters,
+                newDistMeters,
+                prevElapsedSec,
+                nowElapsedSec,
+                lastSplitElapsedSec: lastSplitElapsedSecRef.current,
+              });
             const newSplit: SplitRecord = {
               kmIndex: nextKm,
               splitDurationSec: splitDur,
-              cumulativeDurationSec: markElapsed,
+              cumulativeDurationSec: markElapsedSec,
               paceSecPerKm: splitDur,
             };
             lastRecordedKmRef.current = nextKm;
-            lastSplitElapsedSecRef.current = markElapsed;
+            lastSplitElapsedSecRef.current = markElapsedSec;
             splitsRef.current = [...splitsRef.current, newSplit];
             latestCompletedSplit = newSplit;
           }
@@ -1595,23 +1599,24 @@ export default function App() {
               firedSplitCuesRef.current.add(cueKey);
               paceCoachRef.current.markPriorityCue(nowMs);
               showSplitNotification(latestCompletedSplit);
-              triggerSplitCue({
-                enabled: voiceAlertsEnabledRef.current,
-                interval: '1km',
-                cueMode: splitAlertCueModeRef.current,
-                splitIndex: latestCompletedSplit.kmIndex,
-                cumulativeDurationSec: latestCompletedSplit.cumulativeDurationSec,
-                splitPaceSecPerKm: latestCompletedSplit.splitDurationSec,
-                avgPaceSecPerKm: avgPaceNow,
-                cumulativeDistanceKm: newDistMeters / 1000,
-              });
+              if (!goalOrIntervalCueFired) {
+                triggerSplitCue({
+                  enabled: voiceAlertsEnabledRef.current,
+                  interval: '1km',
+                  cueMode: splitAlertCueModeRef.current,
+                  splitIndex: latestCompletedSplit.kmIndex,
+                  cumulativeDurationSec: latestCompletedSplit.cumulativeDurationSec,
+                  splitPaceSecPerKm: latestCompletedSplit.splitDurationSec,
+                  avgPaceSecPerKm: avgPaceNow,
+                  cumulativeDistanceKm: newDistMeters / 1000,
+                });
+              }
             }
           }
         }
 
         lastReadingDistanceMetersRef.current = newDistMeters;
         lastReadingElapsedSecRef.current = nowElapsedSec;
-        evaluateGoalAndIntervals(newDistMeters, nowElapsedSec);
         evaluatePaceCoaching(result.currentPaceSecPerKm, nowElapsedSec, nowMs);
         // Immediate save on first anchor point and 500m/1km split milestones; throttle routine points
         persistCurrentRunSnapshot(crossedSplitMilestone || updatedRoute.length === 1);
@@ -1664,6 +1669,8 @@ export default function App() {
           accuracy: pos.coords.accuracy,
           timestamp: pos.timestamp || Date.now(),
           altitude: sanitizeAltitude(pos.coords.altitude),
+          speed: sanitizeDopplerSpeed(pos.coords.speed),
+          heading: sanitizeHeading(pos.coords.heading),
         });
       },
       (err) => {
@@ -1706,6 +1713,8 @@ export default function App() {
             accuracy: pos.coords.accuracy,
             timestamp: pos.timestamp || Date.now(),
             altitude: sanitizeAltitude(pos.coords.altitude),
+            speed: sanitizeDopplerSpeed(pos.coords.speed),
+            heading: sanitizeHeading(pos.coords.heading),
           });
         },
         (err) => {
@@ -1791,6 +1800,8 @@ export default function App() {
             accuracy: pos.coords.accuracy,
             timestamp: pos.timestamp || Date.now(),
             altitude: sanitizeAltitude(pos.coords.altitude),
+            speed: sanitizeDopplerSpeed(pos.coords.speed),
+            heading: sanitizeHeading(pos.coords.heading),
           });
         },
         () => {
@@ -1965,6 +1976,7 @@ export default function App() {
         isAutoPausedRef.current = true;
         setIsAutoPaused(true);
         paceCoachRef.current.clearPendingCandidate();
+        cancelSpeech();
         setElapsedSec(getCurrentElapsedSec());
         hasDirtySnapshotRef.current = true;
         persistCurrentRunSnapshot(true);
@@ -2271,6 +2283,7 @@ export default function App() {
       isAutoPausedRef.current = false;
       watchdogBackoffStepRef.current = 0;
       paceCoachRef.current.clearPendingCandidate();
+      cancelSpeech();
       setLiveCurrentPaceSecPerKm(null);
       setElapsedSec(getCurrentElapsedSec());
       setIsPaused(true);
@@ -2982,6 +2995,13 @@ export default function App() {
       ),
     [runs, gamification.currentWeekKey]
   );
+  const todayDistanceKm = useMemo(
+    () =>
+      runs
+        .filter((r) => getLocalDateKey(r.dateIso) === gamification.todayDateKey)
+        .reduce((acc, r) => acc + (Number(r.distanceKm) || 0), 0),
+    [runs, gamification.todayDateKey]
+  );
   const avgPaceLive = liveAvgPaceSecPerKm;
   const liveCalories = useMemo(
     () =>
@@ -3021,45 +3041,50 @@ export default function App() {
     if (signalQuality === 'strong') {
       return {
         label: 'GPS Excellent',
+        shortLabel: 'Excellent',
         title: `GPS Excellent${accTooltip} — tap to refresh`,
-        cls: 'border-emerald-600/25 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300',
+        cls: 'border-er-success-border bg-er-success-bg text-er-success-fg',
         dotCls: 'bg-emerald-600 dark:bg-emerald-400',
       };
     }
     if (signalQuality === 'good') {
       return {
         label: 'GPS Good',
+        shortLabel: 'Good',
         title: `GPS Good${accTooltip} — tap to refresh`,
-        cls: 'border-teal-600/25 bg-teal-50 text-teal-800 dark:border-teal-500/35 dark:bg-teal-500/15 dark:text-teal-300',
+        cls: 'border-er-info-border bg-er-info-bg text-er-info-fg',
         dotCls: 'bg-teal-600 dark:bg-teal-400',
       };
     }
     if (signalQuality === 'weak') {
       return {
         label: 'GPS Weak',
+        shortLabel: 'Weak',
         title: `GPS Weak${accTooltip} — move outdoors for a clearer sky view`,
-        cls: 'border-amber-500/30 bg-amber-50 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
+        cls: 'border-er-warning-border bg-er-warning-bg text-er-warning-fg',
         dotCls: 'bg-amber-500 dark:bg-amber-400',
       };
     }
     if (signalQuality === 'denied' || signalQuality === 'unavailable') {
       return {
         label: 'GPS Off',
+        shortLabel: 'GPS Off',
         title: 'Location permission blocked or unavailable — tap to retry',
-        cls: 'border-rose-500/30 bg-rose-50 text-rose-700 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-300',
+        cls: 'border-er-error-border bg-er-error-bg text-er-error-fg',
         dotCls: 'bg-rose-500 dark:bg-rose-400',
       };
     }
     return {
       label: 'Searching GPS',
+      shortLabel: 'Searching',
       title: 'Searching for satellites — tap to retry',
-      cls: 'border-emerald-600/20 bg-emerald-50/80 text-emerald-800 dark:border-emerald-500/25 dark:bg-[#0D1E19] dark:text-emerald-200',
+      cls: 'border-er-border bg-er-surface-muted text-er-secondary',
       dotCls: 'bg-emerald-500/80 dark:bg-emerald-400/80',
     };
   })();
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#F4F8F6] text-slate-900 dark:bg-[#07120F] dark:text-[#F4FAF7]">
+    <div className="min-h-screen overflow-x-hidden bg-er-bg text-er-primary">
       {showIntro && (
         <IntroWalkthrough theme={theme} onDismiss={handleDismissIntro} />
       )}
@@ -3106,38 +3131,59 @@ export default function App() {
       />
 
       {/* Compact Top App Bar (Primary navigation lives in the fixed bottom bar) */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE7E2] bg-white/90 backdrop-blur-md dark:border-[#1A352C] dark:bg-[#07120F]/92">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 sm:py-3">
+      <header className="sticky top-0 z-30 border-b border-er-border bg-er-surface/92 er-safe-top backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
           <button
             type="button"
             onClick={() => {
               if (screen !== 'live') setScreen('calibration');
             }}
             aria-label="ExactRun Home"
-            className="flex items-center rounded-lg py-0.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-500"
+            className="flex shrink-0 items-center rounded-er-sm py-0.5 whitespace-nowrap"
           >
             <BrandLogo theme={theme} size="md" />
           </button>
 
           {screen === 'live' ? (
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap sm:text-sm dark:text-emerald-400">
-                Live Session
-              </span>
-              <button
-                type="button"
-                onClick={handleTogglePause}
-                className="min-h-[40px] rounded-full border border-[#DCE7E2] bg-[#EFF5F2] px-4 py-1.5 text-xs font-bold text-slate-900 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#F4FAF7] dark:hover:bg-[#132922]"
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              {goalConfig.mode !== 'free' && (
+                <span className="hidden max-w-[140px] truncate text-xs font-medium text-er-muted sm:inline">
+                  {goalConfig.label}
+                </span>
+              )}
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap sm:text-xs ${
+                  isPaused || isAutoPaused
+                    ? 'border-er-warning-border bg-er-warning-bg text-er-warning-fg'
+                    : 'border-er-brand-border bg-er-brand-soft text-er-brand-soft-fg'
+                }`}
               >
-                {isPaused ? 'Resume' : 'Pause'}
-              </button>
+                <span className="sm:hidden">
+                  {isPaused || isAutoPaused ? 'Paused' : 'Active'}
+                </span>
+                <span className="hidden sm:inline">
+                  {isPaused ? 'Paused' : isAutoPaused ? 'Auto-Paused' : 'Active Run'}
+                </span>
+              </span>
+              <span
+                title={headerGpsBadge.title.replace(' — tap to refresh', '').replace(' — tap to retry', '')}
+                aria-label={headerGpsBadge.title.replace(' — tap to refresh', '').replace(' — tap to retry', '')}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap sm:text-xs ${headerGpsBadge.cls}`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${headerGpsBadge.dotCls}`}
+                  aria-hidden="true"
+                />
+                <span className="sm:hidden">{headerGpsBadge.shortLabel}</span>
+                <span className="hidden sm:inline">{headerGpsBadge.label}</span>
+              </span>
             </div>
           ) : screen === 'summary' ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setScreen('history')}
-                className="min-h-[38px] rounded-full border border-[#DCE7E2] bg-[#EFF5F2] px-4 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#F4FAF7] dark:hover:bg-[#132922]"
+                className="min-h-[38px] shrink-0 rounded-full border border-er-border bg-er-surface-muted px-4 py-1.5 text-xs font-semibold text-er-primary transition-colors hover:border-er-brand-border hover:bg-er-brand-soft whitespace-nowrap"
               >
                 All Runs
               </button>
@@ -3146,28 +3192,30 @@ export default function App() {
                 onClick={() => handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                 title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE7E2] bg-white text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-500 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#CBE0D8] dark:hover:border-emerald-500/50 dark:hover:text-emerald-300"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-er-border bg-er-surface text-er-secondary transition-colors hover:border-er-brand-border hover:text-er-brand-soft-fg"
               >
                 {theme === 'dark' ? (
-                  <Sun className="h-[18px] w-[18px]" />
+                  <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
                 ) : (
-                  <Moon className="h-[18px] w-[18px]" />
+                  <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
                 )}
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={requestInitialOrRetryGps}
                 title={headerGpsBadge.title}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-500 ${headerGpsBadge.cls}`}
+                aria-label={headerGpsBadge.title}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-opacity hover:opacity-90 whitespace-nowrap sm:px-3 sm:text-xs ${headerGpsBadge.cls}`}
               >
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${headerGpsBadge.dotCls}`}
                   aria-hidden="true"
                 />
-                <span>{headerGpsBadge.label}</span>
+                <span className="sm:hidden">{headerGpsBadge.shortLabel}</span>
+                <span className="hidden sm:inline">{headerGpsBadge.label}</span>
               </button>
 
               <button
@@ -3175,12 +3223,12 @@ export default function App() {
                 onClick={() => handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                 title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE7E2] bg-white text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-500 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:text-[#CBE0D8] dark:hover:border-emerald-500/50 dark:hover:text-emerald-300"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-er-border bg-er-surface text-er-secondary transition-colors hover:border-er-brand-border hover:text-er-brand-soft-fg"
               >
                 {theme === 'dark' ? (
-                  <Sun className="h-[18px] w-[18px]" />
+                  <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
                 ) : (
-                  <Moon className="h-[18px] w-[18px]" />
+                  <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -3258,10 +3306,12 @@ export default function App() {
                   <CalibrationScreen
                     signalQuality={signalQuality}
                     accuracyMeters={accuracyMeters}
+                    isGpsStale={isGpsStale}
                     currentPosition={currentPosition}
                     goalConfig={goalConfig}
                     onSelectGoalConfig={handleSelectGoalConfig}
                     currentStreak={gamification.currentStreak}
+                    todayDistanceKm={todayDistanceKm}
                     todayQualifiedStreak={gamification.todayQualifiedStreak}
                     totalDistanceKm={aggregateStats.totalDistanceKm}
                     totalRuns={aggregateStats.totalRuns}
@@ -3272,7 +3322,10 @@ export default function App() {
                     splitAlertInterval={splitAlertInterval}
                     splitAlertCueMode={splitAlertCueMode}
                     onSelectSplitAlertInterval={handleSelectSplitAlertInterval}
+                    onToggleAutoPause={handleToggleAutoPauseEnabled}
+                    onToggleVoiceAlerts={handleToggleVoiceAlerts}
                     onOpenRunSettings={() => setShowRunSettingsModal(true)}
+                    onOpenScreenAwakeNotice={() => setShowScreenNotice(true)}
                     streakFreezeEnabled={streakProtection.freezeEnabled}
                     streakFreezeUsedThisWeek={streakFreezeSummary.freezeUsedThisWeek}
                     streakWarningDismissed={

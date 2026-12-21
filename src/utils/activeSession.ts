@@ -242,3 +242,65 @@ export function clearActiveRunSession(): void {
     // Ignore storage errors
   }
 }
+
+/** Max offline gap (ms) during an unpaused reload before capping moving time at last savedAtMs. */
+export const RESTORE_MAX_OFFLINE_GAP_MS = 30_000;
+
+export interface RestoredSessionTiming {
+  accumulatedActiveMs: number;
+  activeSegmentStartMs: number | null;
+  elapsedSec: number;
+  wasCapped: boolean;
+}
+
+/**
+ * Restores active run timing safely across reloads and interruptions:
+ * - Paused / auto-paused sessions keep exact accumulatedActiveMs with null activeSegmentStartMs.
+ * - Brief unpaused reloads (<= 30s) continue seamlessly from activeSegmentStartMs.
+ * - Long unpaused interruptions (> 30s) cap active moving time at savedAtMs so offline
+ *   downtime never adds phantom duration, then restart timing cleanly at nowMs.
+ */
+export function computeRestoredTiming(
+  snapshot: Pick<
+    ActiveRunSessionSnapshot,
+    'accumulatedActiveMs' | 'activeSegmentStartMs' | 'isPaused' | 'isAutoPaused' | 'savedAtMs'
+  >,
+  nowMs: number = Date.now(),
+  maxOfflineGapMs: number = RESTORE_MAX_OFFLINE_GAP_MS
+): RestoredSessionTiming {
+  const baseMs = Math.max(0, Number.isFinite(snapshot.accumulatedActiveMs) ? snapshot.accumulatedActiveMs : 0);
+
+  if (
+    snapshot.isPaused ||
+    snapshot.isAutoPaused ||
+    snapshot.activeSegmentStartMs === null ||
+    !Number.isFinite(snapshot.activeSegmentStartMs)
+  ) {
+    return {
+      accumulatedActiveMs: baseMs,
+      activeSegmentStartMs: null,
+      elapsedSec: baseMs / 1000,
+      wasCapped: false,
+    };
+  }
+
+  const offlineGapMs = Math.max(0, nowMs - snapshot.savedAtMs);
+  if (offlineGapMs > maxOfflineGapMs) {
+    const cappedActiveMs =
+      baseMs + Math.max(0, snapshot.savedAtMs - snapshot.activeSegmentStartMs);
+    return {
+      accumulatedActiveMs: cappedActiveMs,
+      activeSegmentStartMs: nowMs,
+      elapsedSec: cappedActiveMs / 1000,
+      wasCapped: true,
+    };
+  }
+
+  const runningMs = baseMs + Math.max(0, nowMs - snapshot.activeSegmentStartMs);
+  return {
+    accumulatedActiveMs: baseMs,
+    activeSegmentStartMs: snapshot.activeSegmentStartMs,
+    elapsedSec: runningMs / 1000,
+    wasCapped: false,
+  };
+}

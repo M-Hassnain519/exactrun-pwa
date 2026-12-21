@@ -1,4 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { Button, Card } from './ui';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -32,22 +33,21 @@ export class ErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F8F6] px-6 text-center text-slate-900 dark:bg-[#07120F] dark:text-[#F4FAF7]">
-          <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-              Something went wrong
-            </h1>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+        <div className="flex min-h-screen flex-col items-center justify-center bg-er-bg px-6 text-center text-er-primary">
+          <Card variant="elevated" padding="lg" className="w-full max-w-md">
+            <h1 className="er-dialog-title">Something went wrong</h1>
+            <p className="er-body mt-2">
               Your saved runs are safe on this device. Reload ExactRun to continue.
             </p>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="md"
+              className="mt-5"
               onClick={() => window.location.reload()}
-              className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
             >
               Reload App
-            </button>
-          </div>
+            </Button>
+          </Card>
         </div>
       );
     }

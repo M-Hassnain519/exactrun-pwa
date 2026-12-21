@@ -1,26 +1,25 @@
+import { Card, Divider } from './ui';
+
 export function PrivacyPage() {
   return (
-    <div className="min-h-screen bg-[#F4F8F6] px-4 py-8 text-slate-900 dark:bg-[#07120F] dark:text-[#F4FAF7] sm:py-12">
-      <main className="mx-auto max-w-2xl rounded-2xl border border-[#DCE7E2] bg-white p-6 shadow-2xs sm:p-8 dark:border-[#1A352C] dark:bg-[#0D1E19]">
+    <div className="min-h-screen bg-er-bg px-4 py-8 text-er-primary sm:py-12">
+      <Card as="main" padding="lg" className="mx-auto max-w-2xl sm:p-8">
         <a
           href="/"
-          className="inline-flex items-center text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+          className="inline-flex min-h-[36px] items-center text-sm font-semibold text-er-brand-soft-fg hover:underline"
         >
           &larr; Back to ExactRun
         </a>
 
-        <h1 className="mt-4 font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Privacy Policy
-        </h1>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        <h1 className="er-screen-title mt-3">Privacy Policy</h1>
+        <p className="er-caption mt-1">
           ExactRun · Precision GPS Run Tracker · Updated December 2026
         </p>
 
-        <div className="mt-6 space-y-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-          <section className="space-y-2 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              1. Foreground GPS Location Usage
-            </h2>
+        <div className="er-body mt-6 space-y-5">
+          <Divider />
+          <section className="space-y-2">
+            <h2 className="er-section-title">1. Foreground GPS Location Usage</h2>
             <p>
               ExactRun accesses your device&apos;s GPS location strictly in the foreground
               while locking signal or actively tracking a run. ExactRun does not track your
@@ -33,8 +32,9 @@ export function PrivacyPage() {
             </p>
           </section>
 
-          <section className="space-y-2 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+          <Divider />
+          <section className="space-y-2">
+            <h2 className="er-section-title">
               2. Optional Account Sign-In &amp; Cloud Sync
             </h2>
             <p>
@@ -49,8 +49,9 @@ export function PrivacyPage() {
             </p>
           </section>
 
-          <section className="space-y-2 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+          <Divider />
+          <section className="space-y-2">
+            <h2 className="er-section-title">
               3. Offline Storage &amp; Data Persistence
             </h2>
             <p>
@@ -60,10 +61,9 @@ export function PrivacyPage() {
             </p>
           </section>
 
-          <section className="space-y-2 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              4. Advertising &amp; Data Controls
-            </h2>
+          <Divider />
+          <section className="space-y-2">
+            <h2 className="er-section-title">4. Advertising &amp; Data Controls</h2>
             <p>
               ExactRun displays banner ads outside active runs and optional, user-initiated
               rewarded ads in Profile. Third-party ad partners may use standard cookies or
@@ -75,7 +75,7 @@ export function PrivacyPage() {
             </p>
           </section>
         </div>
-      </main>
+      </Card>
     </div>
   );
 }

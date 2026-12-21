@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Download, Share2, X } from 'lucide-react';
+import { Download, Share2 } from 'lucide-react';
 import { RunRecord, SplitRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
 import { formatHalfKmMarkLabel, getRunHalfKmSplits } from '../utils/splits';
 import { AppTheme } from '../utils/theme';
+import { Button, Dialog, SegmentedControl } from './ui';
 
 export type ShareCardVariant = 'classic' | 'compact' | 'hero';
 export type ShareCardFormat = 'story' | 'square';
@@ -989,26 +989,6 @@ export function ShareCardModal({
   }, [theme]);
 
   useEffect(() => {
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
@@ -1095,137 +1075,90 @@ export function ShareCardModal({
     }
   };
 
-  const modalContent = (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-900/60 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Share Run Card"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+  const formatOptions: Array<{ value: ShareCardFormat; label: string }> = [
+    { value: 'story', label: FORMAT_DIMENSIONS.story.label },
+    { value: 'square', label: FORMAT_DIMENSIONS.square.label },
+  ];
+
+  const variantOptions: Array<{ value: ShareCardVariant; label: string }> =
+    VARIANT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }));
+
+  return (
+    <Dialog
+      title="Share Run Card"
+      ariaLabel="Share Run Card"
+      closeLabel="Close share preview"
+      maxWidth="md"
+      onClose={onClose}
+      bodyClassName="space-y-3.5 p-5"
     >
-      <div className="relative z-[1] flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#FFFFFF] shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-[#FFFFFF] px-5 py-3.5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-            Share Run Card
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            aria-label="Close share preview"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+      {/* Export Aspect Ratio Selector: 9:16 Story & 1:1 Square */}
+      <SegmentedControl
+        ariaLabel="Share Card Format"
+        options={formatOptions}
+        value={format}
+        onChange={(fmt) => {
+          setFormat(fmt);
+          setShareNote(null);
+        }}
+        size="sm"
+        fullWidth
+      />
 
-        <div className="space-y-3.5 overflow-y-auto overscroll-contain bg-[#FFFFFF] p-5 dark:bg-[#0D1E19]">
-          {/* Export Aspect Ratio Selector: 9:16 Story & 1:1 Square */}
-          <div
-            className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
-            role="group"
-            aria-label="Share Card Format"
-          >
-            {(['story', 'square'] as ShareCardFormat[]).map((fmt) => {
-              const selected = format === fmt;
-              return (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => {
-                    setFormat(fmt);
-                    setShareNote(null);
-                  }}
-                  aria-pressed={selected}
-                  className={`min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    selected
-                      ? 'bg-slate-900 text-white shadow-2xs dark:bg-slate-100 dark:text-slate-900'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  {FORMAT_DIMENSIONS[fmt].label}
-                </button>
-              );
-            })}
-          </div>
+      {/* 3 Distinct Card Style Selector */}
+      <SegmentedControl
+        ariaLabel="Share Card Style"
+        options={variantOptions}
+        value={variant}
+        onChange={(nextVariant) => {
+          setVariant(nextVariant);
+          setShareNote(null);
+        }}
+        size="sm"
+        fullWidth
+      />
 
-          {/* 3 Distinct Card Style Selector */}
-          <div
-            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
-            role="group"
-            aria-label="Share Card Style"
-          >
-            {VARIANT_OPTIONS.map((opt) => {
-              const selected = variant === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setVariant(opt.id);
-                    setShareNote(null);
-                  }}
-                  aria-pressed={selected}
-                  className={`min-h-[34px] rounded-lg px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    selected
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* High-Resolution HTML5 Canvas Preview */}
-          <div className="flex items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950">
-            <canvas
-              ref={canvasRef}
-              width={dims.width}
-              height={dims.height}
-              aria-label={`${run.title} ${dims.label} ${variant} share card canvas preview`}
-              className={`block w-auto max-w-full rounded-lg shadow-xs ${
-                format === 'story'
-                  ? 'aspect-[9/16] max-h-[46vh]'
-                  : 'aspect-square max-h-[44vh]'
-              }`}
-            />
-          </div>
-
-          {shareNote && (
-            <p className="text-center text-xs font-medium text-emerald-700 dark:text-emerald-400" role="status">
-              {shareNote}
-            </p>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-            >
-              <Download className="h-4 w-4" />
-              <span>Download PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleNativeShare()}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
-            >
-              <Share2 className="h-4 w-4" />
-              <span>Share Card</span>
-            </button>
-          </div>
-        </div>
+      {/* High-Resolution HTML5 Canvas Preview */}
+      <div className="flex items-center justify-center overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt p-2">
+        <canvas
+          ref={canvasRef}
+          width={dims.width}
+          height={dims.height}
+          aria-label={`${run.title} ${dims.label} ${variant} share card canvas preview`}
+          className={`block w-auto max-w-full rounded-er-sm shadow-er-card ${
+            format === 'story'
+              ? 'aspect-[9/16] max-h-[46vh]'
+              : 'aspect-square max-h-[44vh]'
+          }`}
+        />
       </div>
-    </div>
-  );
 
-  return typeof document !== 'undefined'
-    ? createPortal(modalContent, document.body)
-    : modalContent;
+      {shareNote && (
+        <p className="text-center text-xs font-medium text-er-success-fg" role="status">
+          {shareNote}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <Button
+          variant="outline"
+          size="md"
+          onClick={handleDownload}
+          className="text-xs"
+        >
+          <Download className="h-4 w-4" aria-hidden="true" />
+          <span>Download PNG</span>
+        </Button>
+        <Button
+          variant="primary"
+          size="md"
+          onClick={() => void handleNativeShare()}
+          className="text-xs"
+        >
+          <Share2 className="h-4 w-4" aria-hidden="true" />
+          <span>Share Card</span>
+        </Button>
+      </div>
+    </Dialog>
+  );
 }

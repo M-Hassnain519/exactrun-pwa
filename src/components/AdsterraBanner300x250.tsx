@@ -270,15 +270,15 @@ export default function AdsterraBanner300x250({
 
     return (
       <div className="flex w-full items-center justify-center">
-        <div className="relative flex h-[250px] w-[300px] max-w-full items-center justify-center overflow-hidden rounded-xl border border-[#DCE7E2] bg-[#F4F8F6] dark:border-[#1A352C] dark:bg-[#091612]">
+        <div className="relative flex h-[250px] w-[300px] max-w-full items-center justify-center overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt">
           {status !== 'loaded' && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <span className="text-xs font-semibold text-er-primary">
                 {status === 'loading'
                   ? 'Connecting to Ad Slot...'
                   : failureCopy?.title}
               </span>
-              <span className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <span className="er-caption mt-1.5 leading-relaxed">
                 {status === 'loading'
                   ? 'Checking ad availability. The 15s fallback timer is running below.'
                   : failureCopy?.detail}

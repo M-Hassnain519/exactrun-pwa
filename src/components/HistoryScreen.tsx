@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  ArrowUpDown,
   Award,
+  Calendar,
   ChevronRight,
   Clock,
   HardDrive,
+  Hash,
+  MapPin,
+  RotateCcw,
+  Route,
   Trash2,
-  X,
+  Trophy,
 } from 'lucide-react';
 import { PersonalBestKind, RunnerProfile, RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
@@ -20,6 +25,19 @@ import { AggregateStats } from '../utils/storage';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
 import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
+import {
+  BadgeTone,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  InfoChip,
+  SegmentedControl,
+  StatusBadge,
+} from './ui';
+
+type DateFilter = 'all' | '7d' | '30d' | 'year';
+type SortOption = 'newest' | 'distance' | 'duration';
 
 interface HistoryScreenProps {
   runs: RunRecord[];
@@ -45,6 +63,62 @@ interface HistoryScreenProps {
   isActiveTab?: boolean;
 }
 
+function formatRunDate(dateIso: string): string {
+  const parsed = new Date(dateIso);
+  if (Number.isNaN(parsed.getTime())) return 'Unknown date';
+  return parsed.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function resolveRunModeMeta(run: RunRecord): { label: string; tone: BadgeTone } {
+  const goal = run.goal;
+  if (goal) {
+    if (goal.mode === 'distance') {
+      const dist = goal.targetDistanceKm ?? run.targetKm;
+      if (dist === 2) {
+        return { label: '2 km Benchmark', tone: 'brand' };
+      }
+      return {
+        label: dist && dist > 0 ? `${dist % 1 === 0 ? dist.toFixed(0) : dist} km Goal` : 'Distance Goal',
+        tone: 'brand',
+      };
+    }
+    if (goal.mode === 'intervals') {
+      return { label: 'Intervals', tone: 'info' };
+    }
+    if (goal.mode === 'target_pace') {
+      return { label: 'Tempo / Race', tone: 'warning' };
+    }
+    if (goal.mode === 'time') {
+      return { label: 'Time Goal', tone: 'info' };
+    }
+    return { label: 'Free Run', tone: 'neutral' };
+  }
+  if (typeof run.targetKm === 'number' && run.targetKm > 0) {
+    return {
+      label:
+        run.targetKm === 2
+          ? '2 km Benchmark'
+          : `${run.targetKm % 1 === 0 ? run.targetKm.toFixed(0) : run.targetKm} km Goal`,
+      tone: 'brand',
+    };
+  }
+  return { label: 'Free Run', tone: 'neutral' };
+}
+
+function getFullHalfKmSplitCount(run: RunRecord): number {
+  if (Array.isArray(run.splits500m) && run.splits500m.length > 0) {
+    return run.splits500m.filter((s) => !s.isPartial).length;
+  }
+  if (Array.isArray(run.splits) && run.splits.length > 0) {
+    return run.splits.filter((s) => !s.isPartial).length * 2;
+  }
+  return 0;
+}
+
 export function HistoryScreen({
   runs,
   stats,
@@ -68,58 +142,106 @@ export function HistoryScreen({
   onGoToTrack,
   isActiveTab = true,
 }: HistoryScreenProps) {
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [pendingDeleteRun, setPendingDeleteRun] = useState<RunRecord | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  useEffect(() => {
-    if (!pendingDeleteRun) return;
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
+  const isFilterActive = dateFilter !== 'all' || sortBy !== 'newest';
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPendingDeleteRun(null);
+  const filteredRuns = useMemo(() => {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const currentYear = now.getFullYear();
+
+    const filtered = runs.filter((run) => {
+      if (dateFilter === 'all') return true;
+      const runMs = new Date(run.dateIso).getTime();
+      if (Number.isNaN(runMs)) return false;
+      if (dateFilter === '7d') {
+        return nowMs - runMs <= 7 * 24 * 60 * 60 * 1000;
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
+      if (dateFilter === '30d') {
+        return nowMs - runMs <= 30 * 24 * 60 * 60 * 1000;
+      }
+      return new Date(runMs).getFullYear() === currentYear;
+    });
 
-    return () => {
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [pendingDeleteRun]);
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (sortBy === 'distance') {
+        return (Number(b.distanceKm) || 0) - (Number(a.distanceKm) || 0);
+      }
+      if (sortBy === 'duration') {
+        const aDur = Number(a.movingDurationSec ?? a.durationSec) || 0;
+        const bDur = Number(b.movingDurationSec ?? b.durationSec) || 0;
+        return bDur - aDur;
+      }
+      const aTime = new Date(a.dateIso).getTime() || 0;
+      const bTime = new Date(b.dateIso).getTime() || 0;
+      return bTime - aTime;
+    });
+
+    return sorted;
+  }, [runs, dateFilter, sortBy]);
+
+  const handleResetFilters = () => {
+    setDateFilter('all');
+    setSortBy('newest');
+  };
+
+  const handleOpenDelete = (run: RunRecord) => {
+    setIsDeleting(false);
+    setPendingDeleteRun(run);
+  };
+
+  const handleCloseDelete = () => {
+    if (isDeleting) return;
+    setPendingDeleteRun(null);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!pendingDeleteRun || isDeleting) return;
+    setIsDeleting(true);
+    const idToDelete = pendingDeleteRun.id;
+    setPendingDeleteRun(null);
+    onDeleteRun(idToDelete);
+    setIsDeleting(false);
+  };
 
   const renderRunSyncBadge = (run: RunRecord) => {
     if (user && run.syncStatus === 'pending') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 whitespace-nowrap dark:bg-amber-950/60 dark:text-amber-300">
-          <Clock className="h-2.5 w-2.5" />
-          <span>Pending Sync</span>
-        </span>
+        <StatusBadge tone="warning" icon={<Clock className="h-3 w-3" />}>
+          Pending Sync
+        </StatusBadge>
       );
     }
     if (user && run.syncStatus === 'synced') {
       return null;
     }
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
-        <HardDrive className="h-2.5 w-2.5" />
-        <span>Local Only</span>
-      </span>
+      <StatusBadge tone="neutral" icon={<HardDrive className="h-3 w-3" />}>
+        Local Only
+      </StatusBadge>
     );
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-          Run History
-        </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Saved sessions, splits, route maps, and synced runs.
-        </p>
+    <div className="space-y-5 sm:space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="er-screen-title">Run History</h1>
+          <p className="mt-1 text-sm text-er-muted">
+            Saved sessions, splits, route maps, and personal records.
+          </p>
+        </div>
+        {runs.length > 0 && (
+          <span className="font-mono text-xs font-semibold tabular-nums text-er-secondary whitespace-nowrap">
+            {runs.length} {runs.length === 1 ? 'saved run' : 'saved runs'}
+          </span>
+        )}
       </div>
 
       {/* Compact Cloud Sync status */}
@@ -138,246 +260,307 @@ export function HistoryScreen({
         onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
-      {/* Aggregate KPI strip */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Distance</div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl font-bold tabular-nums text-emerald-700 sm:text-3xl dark:text-emerald-400">
+      {/* Running Statistics Overview (2+1 on narrow mobile, balanced 3-col on sm+) */}
+      <section
+        aria-label="Overall running statistics"
+        className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
+      >
+        <Card padding="sm" className="col-span-2 min-w-0 sm:col-span-1 sm:p-4">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
+            <span>Total Distance</span>
+            <Route className="h-4 w-4 shrink-0 text-er-brand-soft-fg" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="font-mono text-3xl leading-none font-bold tabular-nums text-er-brand-soft-fg sm:text-[1.75rem] lg:text-3xl">
               {stats.totalDistanceKm.toFixed(2)}
             </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">km</span>
+            <span className="text-xs font-semibold text-er-muted">km</span>
           </div>
-        </div>
+        </Card>
 
-        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Runs</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
+        <Card padding="sm" className="min-w-0 sm:p-4">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
+            <span className="truncate">Total Runs</span>
+            <Hash className="h-4 w-4 shrink-0 text-er-brand-soft-fg" aria-hidden="true" />
+          </div>
+          <div className="er-metric mt-1.5 text-2xl leading-none sm:text-[1.75rem] lg:text-3xl">
             {stats.totalRuns}
           </div>
-        </div>
+        </Card>
 
-        <div className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Longest Run</div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl dark:text-white">
+        <Card padding="sm" className="min-w-0 sm:p-4">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
+            <span className="truncate">Longest Run</span>
+            <Trophy className="h-4 w-4 shrink-0 text-er-warning-fg" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="er-metric text-2xl leading-none sm:text-[1.75rem] lg:text-3xl">
               {stats.longestRunKm.toFixed(2)}
             </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">km</span>
+            <span className="text-xs font-semibold text-er-muted">km</span>
           </div>
-        </div>
-      </div>
+        </Card>
+      </section>
 
-      {/* Personal Best Badges */}
+      {/* Personal Bests */}
       <PersonalBestsSection summary={personalBests} compact />
 
-      {/* Run log list */}
-      {runs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-[#DCE7E2] bg-white px-6 py-14 text-center shadow-2xs dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">No saved runs yet</h2>
-          <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-            Record your first run on the Run tab to see it saved here.
-          </p>
-          <button
-            type="button"
-            onClick={onGoToTrack}
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#04140F] dark:hover:bg-emerald-400"
-          >
-            Start Running
-          </button>
-        </div>
-      ) : (
-        <div className="divide-y divide-[#E7EFEA] overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xs dark:divide-[#1A352C] dark:border-[#1A352C] dark:bg-[#0D1E19]">
-          {runs.map((run) => {
-            const dateStr = new Date(run.dateIso).toLocaleDateString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            });
-            const kcal =
-              typeof run.calories === 'number' && run.calories >= 0
-                ? run.calories
-                : calculateRunCalories(run.distanceKm, run.durationSec, profile);
+      {/* Filter & Sort toolbar (shown when runs exist) */}
+      {runs.length > 0 && (
+        <section
+          aria-label="Filter and sort runs"
+          className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <SegmentedControl<DateFilter>
+            ariaLabel="Filter runs by date"
+            size="sm"
+            value={dateFilter}
+            onChange={setDateFilter}
+            fullWidth
+            className="sm:w-auto"
+            options={[
+              { value: 'all', label: 'All' },
+              { value: '7d', label: '7 Days' },
+              { value: '30d', label: '30 Days' },
+              { value: 'year', label: 'Year' },
+            ]}
+          />
 
-            return (
-              <div
-                key={run.id}
-                className="flex items-center gap-2 px-4 py-4 transition-colors hover:bg-slate-50 sm:gap-3 sm:px-5 dark:hover:bg-slate-800/60"
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+            <div className="relative flex min-w-0 items-center">
+              <ArrowUpDown
+                className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-er-muted"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Sort runs"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="min-h-[38px] rounded-er-md border border-er-border bg-er-surface py-1.5 pr-7 pl-8 text-xs font-semibold text-er-primary transition-colors hover:border-er-border-strong focus:border-er-brand"
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectRun(run)}
-                  className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left focus-visible:outline-2 focus-visible:outline-emerald-600"
+                <option value="newest">Newest first</option>
+                <option value="distance">Longest distance</option>
+                <option value="duration">Longest duration</option>
+              </select>
+            </div>
+
+            {isFilterActive && (
+              <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reset</span>
+              </Button>
+            )}
+
+            <span className="text-xs text-er-muted tabular-nums whitespace-nowrap">
+              {filteredRuns.length === runs.length
+                ? `${runs.length} shown`
+                : `${filteredRuns.length} of ${runs.length}`}
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Run log list / Empty states */}
+      {runs.length === 0 ? (
+        <Card padding="md">
+          <EmptyState
+            icon={<Route className="h-5 w-5 text-er-brand-soft-fg" />}
+            title="No saved runs yet"
+            description="Record your first run on the Run tab to track distance, pace, splits, route maps, and personal records here."
+            action={
+              <Button variant="primary" size="md" onClick={onGoToTrack}>
+                Start Running
+              </Button>
+            }
+          />
+        </Card>
+      ) : filteredRuns.length === 0 ? (
+        <Card padding="md">
+          <EmptyState
+            icon={<Calendar className="h-5 w-5 text-er-muted" />}
+            title="No runs match this filter"
+            description="Try a wider date range or reset your filters to view all saved sessions."
+            action={
+              <Button variant="outline" size="md" onClick={handleResetFilters}>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>Reset Filters</span>
+              </Button>
+            }
+          />
+        </Card>
+      ) : (
+        <Card as="section" aria-label="Saved runs" padding="none" className="overflow-hidden">
+          <div className="divide-y divide-er-divider">
+            {filteredRuns.map((run) => {
+              const dateStr = formatRunDate(run.dateIso);
+              const modeMeta = resolveRunModeMeta(run);
+              const kcal =
+                typeof run.calories === 'number' && run.calories >= 0
+                  ? run.calories
+                  : calculateRunCalories(run.distanceKm, run.durationSec, profile);
+              const splitCount = getFullHalfKmSplitCount(run);
+              const hasRoute = Array.isArray(run.route) && run.route.length >= 2;
+              const runPBs = brokenPBsByRunId[run.id] ?? [];
+              const displayDuration = run.movingDurationSec ?? run.durationSec;
+
+              return (
+                <div
+                  key={run.id}
+                  className="flex items-center gap-1.5 px-3 py-3.5 transition-colors hover:bg-er-surface-alt sm:gap-3 sm:px-5 sm:py-4"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
-                        {run.title}
-                      </span>
-                      {renderRunSyncBadge(run)}
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span>{dateStr}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {(run.splits500m?.filter((s) => !s.isPartial).length ??
-                          run.splits.filter((s) => !s.isPartial).length * 2)}{' '}
-                        × 500m splits
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{kcal} kcal</span>
-                      {(brokenPBsByRunId[run.id]?.length ?? 0) > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-                            <Award className="h-3 w-3" />
-                            <span>
-                              PB:{' '}
-                              {brokenPBsByRunId[run.id]
-                                .map(getPersonalBestLabel)
-                                .join(', ')}
+                  <button
+                    type="button"
+                    onClick={() => onSelectRun(run)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-er-sm py-0.5 text-left"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {/* Title + Mode badge + Sync badge */}
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <span className="max-w-full truncate text-sm font-bold text-er-primary sm:text-base">
+                          {run.title}
+                        </span>
+                        <InfoChip tone={modeMeta.tone} className="py-0.5 text-[10px] sm:text-[11px]">
+                          {modeMeta.label}
+                        </InfoChip>
+                        {renderRunSyncBadge(run)}
+                      </div>
+
+                      {/* Scannable numeric row (mobile-first prominent distance) */}
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                        <span className="font-mono text-lg leading-tight font-bold tabular-nums text-er-brand-soft-fg whitespace-nowrap sm:text-xl">
+                          {run.distanceKm.toFixed(3)}{' '}
+                          <span className="text-xs font-semibold text-er-muted">km</span>
+                        </span>
+                        <span className="font-mono text-xs font-semibold tabular-nums text-er-primary whitespace-nowrap sm:text-sm">
+                          {formatDuration(displayDuration)}
+                        </span>
+                        <span className="font-mono text-xs font-medium tabular-nums text-er-secondary whitespace-nowrap sm:text-sm">
+                          {formatPace(run.avgPaceSecPerKm)} /km
+                        </span>
+                      </div>
+
+                      {/* Quiet metadata row */}
+                      <div className="er-caption flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{dateStr}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{kcal} kcal</span>
+                        {splitCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{splitCount} × 500m</span>
+                          </>
+                        )}
+                        {hasRoute && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Route</span>
                             </span>
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-3 sm:gap-4">
-                    <div className="text-right">
-                      <div className="font-mono text-base font-bold tabular-nums text-emerald-700 sm:text-lg dark:text-emerald-400">
-                        {run.distanceKm.toFixed(3)} km
+                          </>
+                        )}
+                        {runPBs.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-er-warning-fg">
+                              <Award className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>
+                                PB: {runPBs.map(getPersonalBestLabel).join(', ')}
+                              </span>
+                            </span>
+                          </>
+                        )}
                       </div>
-                      <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                        {formatDuration(run.movingDurationSec ?? run.durationSec)} ·{' '}
-                        {formatPace(run.avgPaceSecPerKm)} /km
-                      </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                  </div>
-                </button>
 
-                <button
-                  type="button"
-                  onClick={() => setPendingDeleteRun(run)}
-                  className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-500 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                  aria-label={`Delete ${run.title}`}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-er-muted"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleOpenDelete(run)}
+                    aria-label={`Delete ${run.title}`}
+                    className="text-er-muted hover:bg-er-error-bg hover:text-er-error-fg"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
       )}
 
       {/* Centered 300x250 Banner Ad */}
       <AdsterraBanner300x250 enabled={isActiveTab} />
 
-      {pendingDeleteRun &&
-        (() => {
-          const pendingDateStr = new Date(pendingDeleteRun.dateIso).toLocaleDateString(
-            undefined,
-            {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            }
-          );
-
-          const modal = (
-            <div
-              className="fixed inset-0 z-[10000] flex items-center justify-center overflow-hidden overscroll-contain bg-slate-900/60 p-4 backdrop-blur-xs"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="delete-run-modal-title"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) {
-                  setPendingDeleteRun(null);
-                }
-              }}
-            >
-              <div className="relative z-[1] flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#DCE7E2] bg-white shadow-2xl dark:border-[#1A352C] dark:bg-[#0D1E19]">
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
-                      <Trash2 className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <h2
-                        id="delete-run-modal-title"
-                        className="font-display text-lg font-bold leading-snug text-slate-900 dark:text-white"
-                      >
-                        Delete Run?
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        This action cannot be undone.
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteRun(null)}
-                    className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                    aria-label="Cancel deletion"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-
-                <div className="space-y-3 px-5 py-4">
-                  <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Are you sure you want to permanently remove this saved run from your history?
-                  </p>
-
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/70">
-                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {pendingDeleteRun.title}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                      <span>{pendingDateStr}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {pendingDeleteRun.distanceKm.toFixed(3)} km
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {formatDuration(pendingDeleteRun.durationSec)} ·{' '}
-                        {formatPace(pendingDeleteRun.avgPaceSecPerKm)} /km
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col-reverse gap-2.5 border-t border-slate-100 px-5 py-3.5 sm:flex-row sm:justify-end dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteRun(null)}
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const idToDelete = pendingDeleteRun.id;
-                      setPendingDeleteRun(null);
-                      onDeleteRun(idToDelete);
-                    }}
-                    className="min-h-[44px] w-full rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500 sm:w-auto"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
+      {/* Permanent deletion confirmation dialog */}
+      {pendingDeleteRun && (
+        <Dialog
+          title="Delete Run?"
+          subtitle="This action cannot be undone."
+          titleId="delete-run-modal-title"
+          icon={<Trash2 className="h-5 w-5 text-er-error-fg" />}
+          closeLabel="Cancel deletion"
+          maxWidth="md"
+          zIndexClass="z-[10000]"
+          onClose={handleCloseDelete}
+          footer={
+            <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+              <Button
+                variant="outline"
+                size="md"
+                disabled={isDeleting}
+                onClick={handleCloseDelete}
+                className="w-full sm:w-auto"
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="md"
+                disabled={isDeleting}
+                onClick={handleConfirmDelete}
+                className="w-full sm:w-auto"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>{isDeleting ? 'Deleting…' : 'Delete'}</span>
+              </Button>
             </div>
-          );
+          }
+        >
+          <p className="er-body">
+            Are you sure you want to permanently remove this saved run from your history? Statistics and Personal Bests will update automatically.
+          </p>
 
-          return typeof document !== 'undefined'
-            ? createPortal(modal, document.body)
-            : modal;
-        })()}
+          <div className="rounded-er-md border border-er-border bg-er-surface-alt px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-sm font-bold text-er-primary">
+                {pendingDeleteRun.title}
+              </span>
+              <InfoChip tone={resolveRunModeMeta(pendingDeleteRun).tone}>
+                {resolveRunModeMeta(pendingDeleteRun).label}
+              </InfoChip>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-er-muted">
+              <span>{formatRunDate(pendingDeleteRun.dateIso)}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono font-semibold tabular-nums text-er-brand-soft-fg">
+                {pendingDeleteRun.distanceKm.toFixed(3)} km
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums whitespace-nowrap">
+                {formatDuration(pendingDeleteRun.movingDurationSec ?? pendingDeleteRun.durationSec)} ·{' '}
+                {formatPace(pendingDeleteRun.avgPaceSecPerKm)} /km
+              </span>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

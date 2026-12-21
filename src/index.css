@@ -1,10 +1,203 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ==========================================================================
+   ExactRun Global Design Tokens (Light & Dark)
+   Forest-emerald athletic identity on clean mint-tinted neutral surfaces.
+   ========================================================================== */
+
+:root {
+  /* Brand */
+  --er-brand: #059669;
+  --er-brand-hover: #047857;
+  --er-brand-active: #065f46;
+  --er-brand-accent: #08ac78;
+  --er-brand-fg: #ffffff;
+  --er-brand-soft: #ecfdf5;
+  --er-brand-soft-hover: #d1fae5;
+  --er-brand-soft-fg: #047857;
+  --er-brand-border: #a7f3d0;
+
+  /* Surfaces & Canvas */
+  --er-bg: #f4f8f6;
+  --er-surface: #ffffff;
+  --er-surface-alt: #f4f8f6;
+  --er-surface-muted: #eff5f2;
+  --er-surface-elevated: #ffffff;
+  --er-overlay: rgba(11, 31, 24, 0.56);
+
+  /* Typography Ink */
+  --er-text-primary: #0b1f18;
+  --er-text-secondary: #435c53;
+  --er-text-muted: #60786f;
+  --er-text-disabled: #8ca199;
+
+  /* Borders & Dividers */
+  --er-border: #dce7e2;
+  --er-border-strong: #c2d6cd;
+  --er-divider: #e7efeb;
+
+  /* Semantic Status */
+  --er-success-bg: #ecfdf5;
+  --er-success-border: #a7f3d0;
+  --er-success-fg: #065f46;
+  --er-warning-bg: #fffbeb;
+  --er-warning-border: #fde68a;
+  --er-warning-fg: #92400e;
+  --er-error-bg: #fff1f2;
+  --er-error-border: #fecdd3;
+  --er-error-fg: #be123c;
+  --er-error-solid: #e11d48;
+  --er-error-solid-hover: #be123c;
+  --er-info-bg: #f0fdfa;
+  --er-info-border: #99f6e4;
+  --er-info-fg: #115e59;
+
+  /* Spacing Scale (4px / 8px rhythm) */
+  --er-space-1: 0.25rem;  /* 4px */
+  --er-space-2: 0.5rem;   /* 8px */
+  --er-space-3: 0.75rem;  /* 12px */
+  --er-space-4: 1rem;     /* 16px */
+  --er-space-5: 1.25rem;  /* 20px */
+  --er-space-6: 1.5rem;   /* 24px */
+  --er-space-8: 2rem;     /* 32px */
+  --er-space-10: 2.5rem;  /* 40px */
+  --er-space-12: 3rem;    /* 48px */
+
+  /* Radii */
+  --er-radius-xs: 0.375rem; /* 6px */
+  --er-radius-sm: 0.5rem;   /* 8px */
+  --er-radius-md: 0.75rem;  /* 12px - buttons, inputs */
+  --er-radius-lg: 1rem;     /* 16px - cards, dialogs */
+  --er-radius-xl: 1.25rem;  /* 20px - feature surfaces */
+  --er-radius-full: 9999px;
+
+  /* Elevation & Shadows */
+  --er-shadow-card: 0 1px 2px rgba(11, 31, 24, 0.04);
+  --er-shadow-elevated: 0 10px 26px -12px rgba(11, 31, 24, 0.14);
+  --er-shadow-modal: 0 24px 48px -12px rgba(11, 31, 24, 0.24);
+  --er-shadow-brand: 0 8px 20px -6px rgba(5, 150, 105, 0.42);
+
+  /* Motion & Focus */
+  --er-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --er-duration-fast: 150ms;
+  --er-focus-ring: #059669;
+}
+
+.dark {
+  /* Brand */
+  --er-brand: #10b981;
+  --er-brand-hover: #34d399;
+  --er-brand-active: #059669;
+  --er-brand-accent: #2ad699;
+  --er-brand-fg: #04140f;
+  --er-brand-soft: rgba(16, 185, 129, 0.14);
+  --er-brand-soft-hover: rgba(16, 185, 129, 0.22);
+  --er-brand-soft-fg: #6ee7b7;
+  --er-brand-border: rgba(52, 211, 153, 0.32);
+
+  /* Surfaces & Canvas */
+  --er-bg: #07120f;
+  --er-surface: #0d1e19;
+  --er-surface-alt: #091612;
+  --er-surface-muted: #11261f;
+  --er-surface-elevated: #10261f;
+  --er-overlay: rgba(2, 9, 7, 0.74);
+
+  /* Typography Ink */
+  --er-text-primary: #f4faf7;
+  --er-text-secondary: #a8bfb6;
+  --er-text-muted: #829c93;
+  --er-text-disabled: #5c756c;
+
+  /* Borders & Dividers */
+  --er-border: #1a352c;
+  --er-border-strong: #264c3f;
+  --er-divider: #162e26;
+
+  /* Semantic Status */
+  --er-success-bg: rgba(16, 185, 129, 0.14);
+  --er-success-border: rgba(52, 211, 153, 0.32);
+  --er-success-fg: #6ee7b7;
+  --er-warning-bg: rgba(245, 158, 11, 0.14);
+  --er-warning-border: rgba(251, 191, 36, 0.34);
+  --er-warning-fg: #fcd34d;
+  --er-error-bg: rgba(244, 63, 94, 0.14);
+  --er-error-border: rgba(251, 113, 133, 0.34);
+  --er-error-fg: #fda4af;
+  --er-error-solid: #e11d48;
+  --er-error-solid-hover: #f43f5e;
+  --er-info-bg: rgba(20, 184, 166, 0.14);
+  --er-info-border: rgba(45, 212, 191, 0.32);
+  --er-info-fg: #5eead4;
+
+  /* Elevation & Shadows */
+  --er-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --er-shadow-elevated: 0 12px 30px -12px rgba(0, 0, 0, 0.5);
+  --er-shadow-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.65);
+  --er-shadow-brand: 0 10px 24px -8px rgba(16, 185, 129, 0.42);
+
+  /* Focus */
+  --er-focus-ring: #34d399;
+}
+
 @theme {
+  /* Fonts */
   --font-display: "Barlow Condensed", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Semantic Color Utilities (e.g. bg-er-surface, text-er-primary, border-er-border) */
+  --color-er-brand: var(--er-brand);
+  --color-er-brand-hover: var(--er-brand-hover);
+  --color-er-brand-active: var(--er-brand-active);
+  --color-er-brand-accent: var(--er-brand-accent);
+  --color-er-brand-fg: var(--er-brand-fg);
+  --color-er-brand-soft: var(--er-brand-soft);
+  --color-er-brand-soft-hover: var(--er-brand-soft-hover);
+  --color-er-brand-soft-fg: var(--er-brand-soft-fg);
+  --color-er-brand-border: var(--er-brand-border);
+
+  --color-er-bg: var(--er-bg);
+  --color-er-surface: var(--er-surface);
+  --color-er-surface-alt: var(--er-surface-alt);
+  --color-er-surface-muted: var(--er-surface-muted);
+  --color-er-surface-elevated: var(--er-surface-elevated);
+
+  --color-er-primary: var(--er-text-primary);
+  --color-er-secondary: var(--er-text-secondary);
+  --color-er-muted: var(--er-text-muted);
+  --color-er-disabled: var(--er-text-disabled);
+
+  --color-er-border: var(--er-border);
+  --color-er-border-strong: var(--er-border-strong);
+  --color-er-divider: var(--er-divider);
+
+  --color-er-success-bg: var(--er-success-bg);
+  --color-er-success-border: var(--er-success-border);
+  --color-er-success-fg: var(--er-success-fg);
+  --color-er-warning-bg: var(--er-warning-bg);
+  --color-er-warning-border: var(--er-warning-border);
+  --color-er-warning-fg: var(--er-warning-fg);
+  --color-er-error-bg: var(--er-error-bg);
+  --color-er-error-border: var(--er-error-border);
+  --color-er-error-fg: var(--er-error-fg);
+  --color-er-error-solid: var(--er-error-solid);
+  --color-er-error-solid-hover: var(--er-error-solid-hover);
+  --color-er-info-bg: var(--er-info-bg);
+  --color-er-info-border: var(--er-info-border);
+  --color-er-info-fg: var(--er-info-fg);
+
+  /* Radii & Shadows */
+  --radius-er-sm: var(--er-radius-sm);
+  --radius-er-md: var(--er-radius-md);
+  --radius-er-lg: var(--er-radius-lg);
+  --radius-er-xl: var(--er-radius-xl);
+
+  --shadow-er-card: var(--er-shadow-card);
+  --shadow-er-elevated: var(--er-shadow-elevated);
+  --shadow-er-modal: var(--er-shadow-modal);
+  --shadow-er-brand: var(--er-shadow-brand);
 }
 
 @layer base {
@@ -12,19 +205,12 @@
   body,
   #root {
     font-family: var(--font-sans);
-    background-color: #f4f8f6;
-    color: #0b1f18;
+    background-color: var(--er-bg);
+    color: var(--er-text-primary);
     overflow-x: hidden;
     max-width: 100%;
     touch-action: pan-y;
     overscroll-behavior-x: none;
-  }
-
-  html.dark,
-  .dark body,
-  .dark #root {
-    background-color: #07120f;
-    color: #f4faf7;
   }
 
   button,
@@ -34,10 +220,99 @@
   nav {
     touch-action: manipulation;
   }
+
+  /* Consistent accessible keyboard focus ring across all interactive elements */
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--er-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Smooth color/border/shadow feedback respecting dark mode legibility */
+  input,
+  select,
+  textarea {
+    color: var(--er-text-primary);
+  }
 }
+
+/* ==========================================================================
+   Typography Utilities
+   Consistent scale, weights, line heights, and tabular metric alignment.
+   ========================================================================== */
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.er-screen-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 4vw, 2.25rem);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--er-text-primary);
+  text-wrap: balance;
+}
+
+.er-section-title {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--er-text-primary);
+}
+
+.er-dialog-title {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--er-text-primary);
+}
+
+.er-body {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-weight: 400;
+  color: var(--er-text-secondary);
+}
+
+.er-label {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--er-text-secondary);
+}
+
+.er-caption {
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--er-text-muted);
+}
+
+.er-metric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--er-text-primary);
+}
+
+/* Safe-area spacing helpers for notched / gesture-bar mobile devices */
+.er-safe-x {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+.er-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.er-safe-top {
+  padding-top: env(safe-area-inset-top);
 }
 
 /* Crisp daylight OpenStreetMap styling inside Leaflet + strict stacking isolation */
@@ -89,7 +364,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

@@ -3,6 +3,7 @@ import { ArrowRight, MapPin, Share2, Timer, Volume2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppTheme } from '../utils/theme';
 import { BrandLogo } from './BrandLogo';
+import { Button, Card } from './ui';
 
 interface IntroWalkthroughProps {
   theme: AppTheme;
@@ -58,15 +59,15 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col justify-between bg-[#F4F8F6]/98 px-5 py-6 backdrop-blur-md sm:px-10 sm:py-8 dark:bg-[#07120F]/98"
+      className="fixed inset-0 z-[9999] flex flex-col justify-between bg-er-bg/98 px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-10 sm:py-8"
       role="dialog"
       aria-modal="true"
       aria-label="ExactRun quick guide"
     >
       {/* Top brand bar */}
-      <div className="mx-auto flex w-full max-w-4xl items-center justify-between">
+      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
         <BrandLogo theme={theme} size="lg" />
-        <span className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+        <span className="text-xs font-medium text-er-muted tabular-nums whitespace-nowrap">
           Step {stepIndex + 1} of {STEPS.length}
         </span>
       </div>
@@ -84,13 +85,13 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-3"
               >
-                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                <div className="text-xs font-bold text-er-brand-soft-fg">
                   {activeStep.indexLabel}
                 </div>
-                <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance] dark:text-white">
+                <h2 className="er-screen-title sm:text-4xl">
                   {activeStep.title}
                 </h2>
-                <p className="text-sm leading-relaxed text-slate-600 sm:text-base dark:text-slate-300">
+                <p className="er-body sm:text-base">
                   {activeStep.description}
                 </p>
               </motion.div>
@@ -98,20 +99,16 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
 
             {stepIndex === STEPS.length - 1 && (
               <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={onDismiss}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-600"
-                >
+                <Button variant="primary" size="md" onClick={onDismiss}>
                   <span>Go to Track</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
               </div>
             )}
           </div>
 
           <div className="lg:col-span-7">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+            <Card padding="lg" className="overflow-hidden">
               <AnimatePresence mode="wait">
                 {stepIndex === 0 && (
                   <motion.div
@@ -122,27 +119,26 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                     transition={{ duration: 0.2 }}
                     className="space-y-5"
                   >
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
+                    <div className="flex items-center justify-between border-b border-er-divider pb-4">
                       <div className="flex items-center gap-3">
-                        <MapPin className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                        <MapPin
+                          className="h-5 w-5 text-er-brand-soft-fg"
+                          aria-hidden="true"
+                        />
                         <div>
-                          <div className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                          <div className="text-sm font-semibold text-er-brand-soft-fg">
                             Strong GPS
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            Sub-8m precision lock
-                          </div>
+                          <div className="er-caption">Sub-8m precision lock</div>
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                          ±4.8 m
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">Accuracy</div>
+                        <div className="er-metric text-lg">±4.8 m</div>
+                        <div className="er-caption">Accuracy</div>
                       </div>
                     </div>
 
-                    <div className="relative flex h-44 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+                    <div className="relative flex h-44 items-center justify-center overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt">
                       <svg viewBox="0 0 320 150" className="h-full w-full" aria-hidden="true">
                         <motion.circle
                           cx="160"
@@ -193,34 +189,37 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                     transition={{ duration: 0.2 }}
                     className="space-y-5"
                   >
-                    <div className="flex items-end justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
+                    <div className="flex items-end justify-between border-b border-er-divider pb-4">
                       <div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">Distance</div>
+                        <div className="er-caption">Distance</div>
                         <div className="mt-1 flex items-baseline gap-2">
-                          <span className="font-display text-5xl font-bold tracking-tight tabular-nums text-slate-900 sm:text-6xl dark:text-white">
+                          <span className="font-display text-5xl font-bold tracking-tight tabular-nums text-er-primary sm:text-6xl">
                             {livePreviewDistance.toFixed(3)}
                           </span>
-                          <span className="text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                          <span className="text-base font-semibold text-er-brand-soft-fg">
                             km
                           </span>
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">Avg Pace</div>
-                        <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        <div className="er-caption">Avg Pace</div>
+                        <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-er-brand-soft-fg">
                           4:46
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">min / km</div>
+                        <div className="er-caption">min / km</div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
-                      <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        <Timer className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-er-md border border-er-border bg-er-surface-alt px-4 py-3">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-er-primary">
+                        <Timer
+                          className="h-4 w-4 text-er-brand-soft-fg"
+                          aria-hidden="true"
+                        />
                         <span>500m Splits</span>
                       </div>
-                      <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                        <Volume2 className="h-4 w-4" />
+                      <div className="flex items-center gap-2 text-xs font-semibold text-er-brand-soft-fg">
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
                         <span>1 km Voice Alert</span>
                       </div>
                     </div>
@@ -236,51 +235,44 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                     transition={{ duration: 0.2 }}
                     className="space-y-4"
                   >
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 dark:border-slate-800 dark:bg-slate-950">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-er-md border border-er-border bg-er-surface-alt px-4 py-4">
                       <div>
-                        <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          Morning 5 km Run
-                        </div>
-                        <div className="mt-1 font-display text-4xl font-bold tabular-nums text-slate-900 dark:text-white">
-                          5.000 <span className="text-lg text-emerald-600 dark:text-emerald-400">km</span>
+                        <div className="er-caption">Morning 5 km Run</div>
+                        <div className="mt-1 font-display text-4xl font-bold tabular-nums text-er-primary">
+                          5.000{' '}
+                          <span className="text-lg text-er-brand-soft-fg">km</span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white">
-                        <Share2 className="h-4 w-4" />
+                      <div className="inline-flex items-center gap-2 rounded-er-md bg-er-brand px-3.5 py-2 text-xs font-semibold text-er-brand-fg">
+                        <Share2 className="h-4 w-4" aria-hidden="true" />
                         <span>Share</span>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-3 text-center">
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">Duration</div>
-                        <div className="mt-1 font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
-                          23:48
-                        </div>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-er-md border border-er-border bg-er-surface-alt p-3">
+                        <div className="er-caption">Duration</div>
+                        <div className="er-metric mt-1 text-sm">23:48</div>
                       </div>
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">Avg Pace</div>
-                        <div className="mt-1 font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
-                          4:46 /km
-                        </div>
+                      <div className="rounded-er-md border border-er-border bg-er-surface-alt p-3">
+                        <div className="er-caption">Avg Pace</div>
+                        <div className="er-metric mt-1 text-sm">4:46 /km</div>
                       </div>
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">Calories</div>
-                        <div className="mt-1 font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
-                          358 kcal
-                        </div>
+                      <div className="rounded-er-md border border-er-border bg-er-surface-alt p-3">
+                        <div className="er-caption">Calories</div>
+                        <div className="er-metric mt-1 text-sm">358 kcal</div>
                       </div>
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
-            </div>
+            </Card>
           </div>
         </div>
       </div>
 
       {/* Bottom progress tabs & Skip button */}
-      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5 dark:border-slate-800">
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-4 border-t border-er-border pt-5">
         <div className="flex items-center gap-4 sm:gap-6">
           {STEPS.map((step, idx) => {
             const isActive = idx === stepIndex;
@@ -289,16 +281,16 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                 key={step.indexLabel}
                 type="button"
                 onClick={() => setStepIndex(idx)}
-                className={`group flex min-h-[44px] flex-col justify-center text-left transition-colors focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                className={`group flex min-h-[44px] flex-col justify-center rounded-er-sm text-left transition-colors ${
                   isActive
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300'
+                    ? 'text-er-brand-soft-fg'
+                    : 'text-er-muted hover:text-er-primary'
                 }`}
               >
                 <span className="text-xs font-semibold whitespace-nowrap">
                   {step.indexLabel}
                 </span>
-                <span className="mt-1.5 block h-0.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <span className="mt-1.5 block h-0.5 w-full overflow-hidden rounded-full bg-er-border">
                   {isActive && (
                     <motion.span
                       key={`bar-${stepIndex}`}
@@ -308,7 +300,7 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
                         duration: STEP_DURATION_MS / 1000,
                         ease: 'linear',
                       }}
-                      className="block h-full w-full origin-left bg-emerald-600 dark:bg-emerald-400"
+                      className="block h-full w-full origin-left bg-er-brand"
                     />
                   )}
                 </span>
@@ -317,13 +309,9 @@ export function IntroWalkthrough({ theme, onDismiss }: IntroWalkthroughProps) {
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="min-h-[44px] shrink-0 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-emerald-600 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
-        >
+        <Button variant="outline" size="md" onClick={onDismiss}>
           Skip
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import {
   formatPersonalBestTime,
   PersonalBestSummary,
 } from '../utils/personalBests';
+import { Card, SectionHeader } from './ui';
 
 interface PersonalBestsSectionProps {
   summary: PersonalBestSummary;
@@ -17,76 +18,105 @@ export function PersonalBestsSection({
   const items = [
     {
       label: 'Best 1 km',
+      kind: 'Time',
       value: formatPersonalBestTime(summary.best1kmSec),
       sub: summary.best1kmSec !== null ? 'Fastest 1k' : 'Run 1.0+ km',
+      isSet: summary.best1kmSec !== null,
       icon: Timer,
-      accent: 'text-emerald-700 dark:text-emerald-400',
+      accent: 'text-er-brand-soft-fg',
+      spanClass: '',
     },
     {
       label: 'Best 2 km',
+      kind: 'Time',
       value: formatPersonalBestTime(summary.best2kmSec),
       sub: summary.best2kmSec !== null ? 'Fastest 2k' : 'Run 2.0+ km',
+      isSet: summary.best2kmSec !== null,
       icon: Timer,
-      accent: 'text-emerald-700 dark:text-emerald-400',
+      accent: 'text-er-brand-soft-fg',
+      spanClass: '',
+    },
+    {
+      label: 'Best 5 km',
+      kind: 'Time',
+      value: formatPersonalBestTime(summary.best5kmSec),
+      sub: summary.best5kmSec !== null ? 'Fastest 5k' : 'Run 5.0+ km',
+      isSet: summary.best5kmSec !== null,
+      icon: Timer,
+      accent: 'text-er-brand-soft-fg',
+      spanClass: '',
     },
     {
       label: 'Longest Run',
+      kind: 'Distance',
       value: formatPersonalBestDistance(summary.longestRunKm),
       sub: summary.longestRunKm !== null ? 'Single session' : 'No saved run',
+      isSet: summary.longestRunKm !== null,
       icon: Route,
-      accent: 'text-slate-900 dark:text-white',
+      accent: 'text-er-primary',
+      spanClass: '',
     },
     {
       label: 'Longest Streak',
+      kind: 'Streak',
       value: summary.longestStreakDays > 0 ? `${summary.longestStreakDays}d` : '--',
       sub: summary.longestStreakDays > 0 ? '2.0+ km/day' : 'Start 2.0+ km streak',
+      isSet: summary.longestStreakDays > 0,
       icon: Flame,
-      accent: 'text-amber-600 dark:text-amber-400',
+      accent: 'text-er-warning-fg',
+      spanClass: 'col-span-2 sm:col-span-1',
     },
   ];
 
   return (
-    <section
-      aria-label="Personal Bests"
-      className="rounded-2xl border border-[#DCE7E2] bg-white p-4 shadow-2xs sm:p-5 dark:border-[#1A352C] dark:bg-[#0D1E19]"
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-[#F4FAF7]">
-            Personal Bests
-          </h2>
-          {!compact && (
-            <p className="text-xs text-slate-500 dark:text-[#8FA89F]">
-              Automatically tracked across all recorded runs.
-            </p>
-          )}
-        </div>
-      </div>
+    <Card as="section" aria-label="Personal Bests" padding="md">
+      <SectionHeader
+        title="Personal Bests"
+        description={
+          compact
+            ? 'Time, distance, and streak records from your saved runs.'
+            : 'Automatically tracked across all recorded runs.'
+        }
+        className="mb-3"
+      />
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         {items.map((item) => {
           const Icon = item.icon;
           return (
             <div
               key={item.label}
-              className="rounded-xl border border-[#DCE7E2] bg-[#F4F8F6] p-3 dark:border-[#1A352C] dark:bg-[#091612]"
+              className={`min-w-0 rounded-er-md border p-3 transition-colors ${
+                item.isSet
+                  ? 'border-er-border bg-er-surface-alt'
+                  : 'border-dashed border-er-border bg-er-surface-alt/60'
+              } ${item.spanClass}`}
             >
-              <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-slate-500 dark:text-[#8FA89F]">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-er-secondary">
                 <span className="truncate">{item.label}</span>
-                <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                <Icon
+                  className="h-3.5 w-3.5 shrink-0 text-er-muted"
+                  aria-hidden="true"
+                />
               </div>
+
               <div
-                className={`mt-1 font-mono text-lg font-bold tabular-nums sm:text-xl ${item.accent}`}
+                className={`mt-1 font-mono text-lg leading-tight font-bold tabular-nums whitespace-nowrap sm:text-xl ${
+                  item.isSet ? item.accent : 'text-er-disabled'
+                }`}
               >
                 {item.value}
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                {item.sub}
+
+              <div className="er-caption mt-1 flex items-center gap-1.5 truncate">
+                <span className="font-semibold text-er-secondary">{item.kind}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{item.sub}</span>
               </div>
             </div>
           );
         })}
       </div>
-    </section>
+    </Card>
   );
 }

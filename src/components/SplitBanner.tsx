@@ -27,28 +27,37 @@ export function SplitBanner({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -16 }}
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg"
+          className="fixed top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 z-50 mx-auto max-w-lg"
           role="status"
           aria-live="polite"
         >
           <button
             type="button"
             onClick={onDismiss}
-            className="flex w-full items-center justify-between gap-4 rounded-2xl border border-emerald-500/40 bg-white/95 px-5 py-3.5 text-left shadow-xl shadow-slate-900/10 backdrop-blur-md focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-emerald-500/30 dark:bg-slate-900/95 dark:shadow-black/40"
+            className="flex min-h-[64px] w-full items-center justify-between gap-4 rounded-er-lg border border-er-brand-border bg-er-surface/95 px-4 py-3 text-left shadow-er-elevated backdrop-blur-md transition-colors hover:bg-er-surface-elevated sm:px-5"
           >
-            <div>
-              <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-er-brand-soft-fg">
                 {headline}
               </div>
-              <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
-                Elapsed {formatDuration(split.cumulativeDurationSec)}
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-er-secondary tabular-nums sm:text-sm">
+                <span>Split {formatDuration(split.splitDurationSec)}</span>
+                <span aria-hidden="true" className="text-er-border-strong">·</span>
+                <span className="text-er-muted">
+                  Total {formatDuration(split.cumulativeDurationSec)}
+                </span>
               </div>
             </div>
-            <div className="text-right">
-              <div className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {formatPace(split.paceSecPerKm)}
+            <div className="shrink-0 text-right">
+              <div className="flex items-baseline justify-end gap-1 whitespace-nowrap">
+                <span className="er-metric text-xl leading-none text-er-brand-soft-fg sm:text-2xl">
+                  {formatPace(split.paceSecPerKm)}
+                </span>
+                <span className="text-[11px] font-semibold text-er-muted">
+                  /km
+                </span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">min / km</div>
+              <div className="er-caption mt-0.5">Split pace</div>
             </div>
           </button>
         </motion.div>

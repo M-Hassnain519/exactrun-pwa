@@ -5,6 +5,7 @@ import { playCountdownTick } from '../utils/feedback';
 import { AppTheme } from '../utils/theme';
 import { BrandLogo } from './BrandLogo';
 import { SignalIndicator } from './SignalIndicator';
+import { Button } from './ui';
 
 interface CountdownOverlayProps {
   startTimestamp: number;
@@ -138,15 +139,15 @@ export function CountdownOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-[#F4F8F6]/96 px-5 py-8 backdrop-blur-md dark:bg-[#07120F]/96"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-er-bg/96 px-5 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Pre-run GPS countdown"
     >
       <div className="w-full max-w-md space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <BrandLogo theme={theme} size="lg" />
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="truncate text-xs font-medium text-er-muted">
             {goalLabel || (targetKm ? `Target ${targetKm.toFixed(1)} km` : 'Free Run')}
           </span>
         </div>
@@ -154,7 +155,7 @@ export function CountdownOverlay({
       </div>
 
       <div className="flex flex-col items-center text-center">
-        <span className="text-xs font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">
+        <span className="text-xs font-semibold tracking-wide text-er-brand-soft-fg">
           Starting in
         </span>
 
@@ -170,7 +171,7 @@ export function CountdownOverlay({
               cy="96"
               r={RING_RADIUS}
               fill="none"
-              className="stroke-slate-200 dark:stroke-slate-800"
+              className="stroke-er-border"
               strokeWidth="8"
             />
             <circle
@@ -178,7 +179,7 @@ export function CountdownOverlay({
               cy="96"
               r={RING_RADIUS}
               fill="none"
-              stroke="#059669"
+              className="stroke-er-brand"
               strokeWidth="8"
               strokeLinecap="round"
               strokeDasharray={RING_CIRCUMFERENCE}
@@ -187,50 +188,43 @@ export function CountdownOverlay({
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <div
-              className="font-display text-7xl leading-none font-bold tabular-nums text-slate-900 dark:text-white"
+              className="font-display text-7xl leading-none font-bold tabular-nums text-er-primary"
               aria-live="off"
             >
               {displaySeconds}
             </div>
-            <span className="mt-1.5 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="er-caption mt-1.5 font-mono tabular-nums">
               {(remainingMs / 1000).toFixed(1)}s
             </span>
           </div>
         </div>
 
-        <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mt-4 text-sm text-er-secondary">
           {isGpsLocked
             ? 'GPS locked — tap Skip anytime to go now'
             : 'Hold steady for a clean GPS start lock'}
         </p>
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="lg"
           onClick={handleAddTenSeconds}
-          className="mt-5 inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-emerald-600/30 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+          className="mt-5"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-4 w-4" aria-hidden="true" />
           <span>+10s for GPS Lock</span>
-        </button>
+        </Button>
       </div>
 
       <div className="grid w-full max-w-md grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={handleCancel}
-          className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-        >
-          <X className="h-4 w-4" />
+        <Button variant="outline" size="lg" onClick={handleCancel}>
+          <X className="h-4 w-4" aria-hidden="true" />
           <span>Cancel</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSkip}
-          className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-        >
-          <FastForward className="h-4 w-4" />
+        </Button>
+        <Button variant="primary" size="lg" onClick={handleSkip}>
+          <FastForward className="h-4 w-4" aria-hidden="true" />
           <span>Skip</span>
-        </button>
+        </Button>
       </div>
     </div>
   );
