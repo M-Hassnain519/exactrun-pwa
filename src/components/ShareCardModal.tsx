@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Share2 } from 'lucide-react';
-import { RunRecord, SplitRecord } from '../types/run';
+import { RunRecord } from '../types/run';
 import { formatDuration, formatPace } from '../utils/gpsAccuracyEngine';
-import { formatHalfKmMarkLabel, getRunHalfKmSplits } from '../utils/splits';
 import { AppTheme } from '../utils/theme';
 import { Button, Dialog, SegmentedControl } from './ui';
 
-export type ShareCardVariant = 'classic' | 'compact' | 'hero';
 export type ShareCardFormat = 'story' | 'square';
 
 interface ShareCardModalProps {
@@ -25,110 +23,96 @@ const FORMAT_DIMENSIONS: Record<
   square: { width: 1080, height: 1080, label: '1:1 Square' },
 };
 
-const VARIANT_OPTIONS: Array<{ id: ShareCardVariant; label: string }> = [
-  { id: 'classic', label: 'Classic Clean' },
-  { id: 'compact', label: 'Compact Strip' },
-  { id: 'hero', label: 'Hero Stat' },
-];
+// Always renders the signature crisp light ExactRun editorial share card
+// (white/very-light surface, dark navy #0B1829 ink, brand green #08AC78 / #059669 accents).
+const CARD_PALETTE = {
+  bgCenter: '#FFFFFF',
+  bgMid: '#F8FBFA',
+  bgEdge: '#EFF5F2',
+  gridFine: 'rgba(11, 24, 41, 0.05)',
+  gridMajor: 'rgba(11, 24, 41, 0.085)',
+  arterial: 'rgba(100, 116, 139, 0.16)',
+  arterialMinor: 'rgba(148, 163, 184, 0.14)',
+  contour: 'rgba(8, 172, 120, 0.10)',
+  mapFrameBorder: 'rgba(11, 24, 41, 0.08)',
+  divider: '#DCE7E2',
+  navy: '#0B1829',
+  muted: '#5B6B7C',
+  green: '#059669',
+  brandGreen: '#08AC78',
+  routeGlow: 'rgba(8, 172, 120, 0.24)',
+  routeOuterHalo: 'rgba(5, 150, 105, 0.11)',
+  startFill: '#FFFFFF',
+  startStroke: '#0B1829',
+  endFill: '#08AC78',
+  endStroke: '#FFFFFF',
+} as const;
 
-interface CanvasPalette {
-  gradStart: string;
-  gradMid: string;
-  gradEnd: string;
-  gridLine: string;
-  arterialLine: string;
-  contourLine: string;
-  scrimTopStart: string;
-  scrimTopMid: string;
-  scrimTopEnd: string;
-  scrimBottomStart: string;
-  scrimBottomMid: string;
-  scrimBottomEnd: string;
-  panelFill: string;
-  panelBorder: string;
-  pillFill: string;
-  pillBorder: string;
-  pillText: string;
-  streakFill: string;
-  streakBorder: string;
-  streakText: string;
-  divider: string;
-  inkPrimary: string;
-  inkSecondary: string;
-  accent: string;
-  routeGlow: string;
-  startFill: string;
-  startStroke: string;
-  endFill: string;
-  endStroke: string;
+function sanitizeRoute(route: RunRecord['route']): Array<[number, number]> {
+  if (!Array.isArray(route)) return [];
+  const valid: Array<[number, number]> = [];
+  for (const pt of route) {
+    if (
+      Array.isArray(pt) &&
+      pt.length >= 2 &&
+      typeof pt[0] === 'number' &&
+      typeof pt[1] === 'number' &&
+      Number.isFinite(pt[0]) &&
+      Number.isFinite(pt[1]) &&
+      Math.abs(pt[0]) <= 90 &&
+      Math.abs(pt[1]) <= 180
+    ) {
+      valid.push([pt[0], pt[1]]);
+    }
+  }
+  return valid;
 }
 
-function getPalette(theme: AppTheme): CanvasPalette {
-  if (theme === 'dark') {
-    return {
-      gradStart: '#131D2E',
-      gradMid: '#0F172A',
-      gradEnd: '#090E1A',
-      gridLine: 'rgba(148, 163, 184, 0.08)',
-      arterialLine: 'rgba(148, 163, 184, 0.12)',
-      contourLine: 'rgba(16, 185, 129, 0.12)',
-      scrimTopStart: 'rgba(11, 17, 30, 0.96)',
-      scrimTopMid: 'rgba(11, 17, 30, 0.78)',
-      scrimTopEnd: 'rgba(11, 17, 30, 0)',
-      scrimBottomStart: 'rgba(15, 23, 42, 0)',
-      scrimBottomMid: 'rgba(15, 23, 42, 0.92)',
-      scrimBottomEnd: '#0F172A',
-      panelFill: 'rgba(15, 23, 42, 0.9)',
-      panelBorder: 'rgba(51, 65, 85, 0.85)',
-      pillFill: 'rgba(16, 185, 129, 0.14)',
-      pillBorder: 'rgba(52, 211, 153, 0.35)',
-      pillText: '#34D399',
-      streakFill: 'rgba(245, 158, 11, 0.16)',
-      streakBorder: 'rgba(251, 191, 36, 0.42)',
-      streakText: '#FBBF24',
-      divider: 'rgba(51, 65, 85, 0.85)',
-      inkPrimary: '#F8FAFC',
-      inkSecondary: '#94A3B8',
-      accent: '#34D399',
-      routeGlow: 'rgba(16, 185, 129, 0.28)',
-      startFill: '#0F172A',
-      startStroke: '#F8FAFC',
-      endFill: '#34D399',
-      endStroke: '#0F172A',
-    };
-  }
+function formatSafeDate(dateIso: string): string {
+  const parsed = new Date(dateIso);
+  if (Number.isNaN(parsed.getTime())) return 'Date unavailable';
+  return parsed.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
 
-  return {
-    gradStart: '#FFFFFF',
-    gradMid: '#F8FAFC',
-    gradEnd: '#EFF6F4',
-    gridLine: 'rgba(148, 163, 184, 0.18)',
-    arterialLine: 'rgba(100, 116, 139, 0.16)',
-    contourLine: 'rgba(5, 150, 105, 0.1)',
-    scrimTopStart: 'rgba(248, 250, 252, 0.96)',
-    scrimTopMid: 'rgba(248, 250, 252, 0.78)',
-    scrimTopEnd: 'rgba(248, 250, 252, 0)',
-    scrimBottomStart: 'rgba(255, 255, 255, 0)',
-    scrimBottomMid: 'rgba(255, 255, 255, 0.92)',
-    scrimBottomEnd: '#FFFFFF',
-    panelFill: 'rgba(255, 255, 255, 0.94)',
-    panelBorder: 'rgba(203, 213, 225, 0.9)',
-    pillFill: 'rgba(5, 150, 105, 0.08)',
-    pillBorder: 'rgba(5, 150, 105, 0.28)',
-    pillText: '#047857',
-    streakFill: 'rgba(245, 158, 11, 0.12)',
-    streakBorder: 'rgba(217, 119, 6, 0.35)',
-    streakText: '#B45309',
-    divider: 'rgba(203, 213, 225, 0.9)',
-    inkPrimary: '#0F172A',
-    inkSecondary: '#64748B',
-    accent: '#059669',
-    routeGlow: 'rgba(20, 184, 166, 0.25)',
-    startFill: '#FFFFFF',
-    startStroke: '#0F172A',
-    endFill: '#059669',
-    endStroke: '#FFFFFF',
-  };
+function formatSafeDistance(distanceKm: number): string {
+  if (typeof distanceKm !== 'number' || !Number.isFinite(distanceKm) || distanceKm < 0) {
+    return '0.000';
+  }
+  return distanceKm.toFixed(3);
+}
+
+function formatSafeCalories(calories: number): string {
+  if (typeof calories !== 'number' || !Number.isFinite(calories) || calories < 0) {
+    return '-- kcal';
+  }
+  return `${Math.round(calories)} kcal`;
+}
+
+function formatSafeDuration(run: RunRecord): string {
+  const sec = run.movingDurationSec ?? run.durationSec;
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '--:--';
+  return formatDuration(sec);
+}
+
+function formatSafePace(avgPaceSecPerKm: number | null): string {
+  if (
+    avgPaceSecPerKm === null ||
+    !Number.isFinite(avgPaceSecPerKm) ||
+    avgPaceSecPerKm <= 0
+  ) {
+    return '--:-- /km';
+  }
+  return `${formatPace(avgPaceSecPerKm)} /km`;
+}
+
+function getSafeFileDateTag(dateIso: string): string {
+  const parsed = new Date(dateIso);
+  if (Number.isNaN(parsed.getTime())) return 'run';
+  return parsed.toISOString().slice(0, 10);
 }
 
 function traceRoundedRect(
@@ -167,82 +151,248 @@ function fitTextWithEllipsis(
   return `${trimmed.trimEnd()}${ellipsis}`;
 }
 
-function drawCartographicBackdrop(
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const normalized = (text || 'Run').trim().replace(/\s+/g, ' ');
+  if (!normalized) return ['Run'];
+
+  const words = normalized.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+
+    if (!current) {
+      if (lines.length === maxLines - 1) {
+        lines.push(fitTextWithEllipsis(ctx, word, maxWidth));
+        return lines;
+      }
+      lines.push(fitTextWithEllipsis(ctx, word, maxWidth));
+    } else {
+      if (lines.length === maxLines - 1) {
+        const rest = [current, ...words.slice(i)].join(' ');
+        lines.push(fitTextWithEllipsis(ctx, rest, maxWidth));
+        return lines;
+      }
+      lines.push(current);
+      current = word;
+    }
+  }
+
+  if (current) {
+    if (lines.length >= maxLines) {
+      lines[maxLines - 1] = fitTextWithEllipsis(
+        ctx,
+        `${lines[maxLines - 1]} ${current}`,
+        maxWidth
+      );
+    } else {
+      lines.push(fitTextWithEllipsis(ctx, current, maxWidth));
+    }
+  }
+
+  return lines.length > 0 ? lines : [fitTextWithEllipsis(ctx, normalized, maxWidth)];
+}
+
+function drawFallbackVectorMark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number
+): void {
+  ctx.save();
+  traceRoundedRect(ctx, x, y, size, size, size * 0.24);
+  ctx.fillStyle = CARD_PALETTE.brandGreen;
+  ctx.fill();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(3, size * 0.085);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + size * 0.22, y + size * 0.68);
+  ctx.lineTo(x + size * 0.44, y + size * 0.36);
+  ctx.lineTo(x + size * 0.59, y + size * 0.55);
+  ctx.lineTo(x + size * 0.78, y + size * 0.27);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSmoothPolyline(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>
+): void {
+  if (pts.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  if (pts.length === 2) {
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    return;
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const midX = (pts[i][0] + pts[i + 1][0]) / 2;
+    const midY = (pts[i][1] + pts[i + 1][1]) / 2;
+    ctx.quadraticCurveTo(pts[i][0], pts[i][1], midX, midY);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last[0], last[1]);
+}
+
+function drawCartographicCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  palette: CanvasPalette,
   contourCenterY: number
 ): void {
   const grad = ctx.createRadialGradient(
     width / 2,
     contourCenterY,
-    90,
+    60,
     width / 2,
     height / 2,
-    Math.max(width, height) * 0.72
+    Math.max(width, height) * 0.78
   );
-  grad.addColorStop(0, palette.gradStart);
-  grad.addColorStop(0.55, palette.gradMid);
-  grad.addColorStop(1, palette.gradEnd);
+  grad.addColorStop(0, CARD_PALETTE.bgCenter);
+  grad.addColorStop(0.55, CARD_PALETTE.bgMid);
+  grad.addColorStop(1, CARD_PALETTE.bgEdge);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  ctx.strokeStyle = palette.gridLine;
+  // Fine subtle map grid across the entire card
+  const step = 64;
   ctx.lineWidth = 1;
-  for (let x = 72; x < width; x += 72) {
+  for (let x = step; x < width; x += step) {
+    ctx.strokeStyle =
+      x % (step * 4) === 0 ? CARD_PALETTE.gridMajor : CARD_PALETTE.gridFine;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, height);
     ctx.stroke();
   }
-  for (let y = 72; y < height; y += 72) {
+  for (let y = step; y < height; y += step) {
+    ctx.strokeStyle =
+      y % (step * 4) === 0 ? CARD_PALETTE.gridMajor : CARD_PALETTE.gridFine;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(width, y);
     ctx.stroke();
   }
 
-  ctx.strokeStyle = palette.arterialLine;
-  ctx.lineWidth = 2.5;
-  const arterials: Array<[number, number, number, number]> = [
-    [0, height * 0.22, width, height * 0.29],
-    [0, height * 0.36, width, height * 0.31],
-    [0, height * 0.5, width, height * 0.56],
-    [0, height * 0.65, width, height * 0.61],
-    [175, 0, 255, height],
-    [420, 0, 378, height],
-    [685, 0, 738, height],
-    [915, 0, 862, height],
+  // Geographical guide lines (soft arterial lines reminiscent of minimalist route posters)
+  ctx.save();
+  ctx.strokeStyle = CARD_PALETTE.arterial;
+  ctx.lineWidth = 2.2;
+  const majorLines: Array<[number, number, number, number]> = [
+    [0, height * 0.19, width, height * 0.26],
+    [0, height * 0.35, width, height * 0.29],
+    [0, height * 0.51, width, height * 0.57],
+    [0, height * 0.66, width, height * 0.61],
+    [width * 0.16, 0, width * 0.24, height],
+    [width * 0.41, 0, width * 0.36, height],
+    [width * 0.67, 0, width * 0.72, height],
+    [width * 0.87, 0, width * 0.81, height],
   ];
-  for (const [x1, y1, x2, y2] of arterials) {
+  for (const [x1, y1, x2, y2] of majorLines) {
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
   }
 
-  ctx.strokeStyle = palette.contourLine;
-  ctx.lineWidth = 1.5;
-  for (const r of [180, 295, 420]) {
+  ctx.strokeStyle = CARD_PALETTE.arterialMinor;
+  ctx.lineWidth = 1.25;
+  ctx.setLineDash([8, 10]);
+  ctx.beginPath();
+  ctx.moveTo(0, height * 0.43);
+  ctx.lineTo(width, height * 0.39);
+  ctx.moveTo(width * 0.54, 0);
+  ctx.lineTo(width * 0.59, height);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Soft topographic contour ellipses centered around the route area
+  ctx.strokeStyle = CARD_PALETTE.contour;
+  ctx.lineWidth = 1.6;
+  const baseRadius = Math.min(width, height) * 0.17;
+  for (const mult of [1, 1.62, 2.28]) {
     ctx.beginPath();
-    ctx.ellipse(width / 2, contourCenterY, r * 1.18, r * 0.84, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(
+      width / 2,
+      contourCenterY,
+      baseRadius * mult * 1.22,
+      baseRadius * mult * 0.86,
+      -0.18,
+      0,
+      Math.PI * 2
+    );
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function drawRouteInBox(
   ctx: CanvasRenderingContext2D,
   route: Array<[number, number]>,
   box: { x: number; y: number; w: number; h: number; pad: number },
-  palette: CanvasPalette
+  isStory: boolean
 ): void {
   if (route.length < 2) {
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
-    const msg = 'GPS Route Recorded';
-    const tw = ctx.measureText(msg).width;
-    ctx.fillText(msg, box.x + (box.w - tw) / 2, box.y + box.h / 2 + 9);
+    // Graceful empty state without inventing or fabricating any GPS route
+    ctx.save();
+    traceRoundedRect(
+      ctx,
+      box.x + 12,
+      box.y + 12,
+      box.w - 24,
+      box.h - 24,
+      28
+    );
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(11, 24, 41, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 10]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2 - 22;
+
+    // Minimalist map-pin glyph
+    ctx.beginPath();
+    ctx.arc(cx, cy - 10, 20, Math.PI, 0, false);
+    ctx.quadraticCurveTo(cx + 20, cy + 12, cx, cy + 32);
+    ctx.quadraticCurveTo(cx - 20, cy + 12, cx - 20, cy - 10);
+    ctx.closePath();
+    ctx.strokeStyle = CARD_PALETTE.brandGreen;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy - 10, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = CARD_PALETTE.brandGreen;
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = CARD_PALETTE.navy;
+    ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('No GPS route recorded', cx, cy + 78);
+
+    ctx.fillStyle = CARD_PALETTE.muted;
+    ctx.font = '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('Run summary metrics are still verified below.', cx, cy + 114);
+    ctx.textAlign = 'left';
+    ctx.restore();
     return;
   }
 
@@ -258,12 +408,12 @@ function drawRouteInBox(
     if (lng > maxLng) maxLng = lng;
   }
 
-  const innerW = box.w - box.pad * 2;
-  const innerH = box.h - box.pad * 2;
+  const innerW = Math.max(100, box.w - box.pad * 2);
+  const innerH = Math.max(100, box.h - box.pad * 2);
   const midLat = (minLat + maxLat) / 2;
   const lngScale = Math.cos((midLat * Math.PI) / 180) || 1;
-  const spanLng = Math.max(0.0004, (maxLng - minLng) * lngScale);
-  const spanLat = Math.max(0.0004, maxLat - minLat);
+  const spanLng = Math.max(0.00035, (maxLng - minLng) * lngScale);
+  const spanLat = Math.max(0.00035, maxLat - minLat);
   const scale = Math.min(innerW / spanLng, innerH / spanLat);
 
   const drawW = spanLng * scale;
@@ -280,699 +430,272 @@ function drawRouteInBox(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  ctx.strokeStyle = palette.routeGlow;
-  ctx.lineWidth = 22;
-  ctx.beginPath();
-  projected.forEach(([x, y], idx) => {
-    if (idx === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
+  // Soft wide ambient halo
+  ctx.strokeStyle = CARD_PALETTE.routeOuterHalo;
+  ctx.lineWidth = isStory ? 34 : 28;
+  drawSmoothPolyline(ctx, projected);
   ctx.stroke();
 
-  ctx.strokeStyle = palette.accent;
-  ctx.lineWidth = 9;
-  ctx.beginPath();
-  projected.forEach(([x, y], idx) => {
-    if (idx === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
+  // Crisp glowing trail under main line
+  ctx.strokeStyle = CARD_PALETTE.routeGlow;
+  ctx.lineWidth = isStory ? 20 : 17;
+  drawSmoothPolyline(ctx, projected);
+  ctx.stroke();
+
+  // Thick, smooth green GPS route stroke
+  ctx.strokeStyle = CARD_PALETTE.green;
+  ctx.lineWidth = isStory ? 11 : 9.5;
+  drawSmoothPolyline(ctx, projected);
   ctx.stroke();
   ctx.restore();
 
   const [sx, sy] = projected[0];
   const [ex, ey] = projected[projected.length - 1];
+  const startRadius = isStory ? 11 : 9.5;
+  const endRadius = isStory ? 13.5 : 11.5;
 
-  ctx.fillStyle = palette.startFill;
-  ctx.strokeStyle = palette.startStroke;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(sx, sy, 10, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = palette.endFill;
-  ctx.strokeStyle = palette.endStroke;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(ex, ey, 12, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-}
-
-function drawFallbackVectorMark(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  palette: CanvasPalette
-): void {
+  // Start marker (white core, dark navy ring)
   ctx.save();
-  traceRoundedRect(ctx, x, y, size, size, 12);
-  ctx.fillStyle = palette.accent;
-  ctx.fill();
-
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(11, 24, 41, 0.22)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = CARD_PALETTE.startFill;
+  ctx.strokeStyle = CARD_PALETTE.startStroke;
+  ctx.lineWidth = isStory ? 5.5 : 4.5;
   ctx.beginPath();
-  ctx.moveTo(x + size * 0.24, y + size * 0.68);
-  ctx.lineTo(x + size * 0.45, y + size * 0.38);
-  ctx.lineTo(x + size * 0.6, y + size * 0.56);
-  ctx.lineTo(x + size * 0.78, y + size * 0.28);
+  ctx.arc(sx, sy, startRadius, 0, Math.PI * 2);
+  ctx.fill();
   ctx.stroke();
   ctx.restore();
-}
 
-function drawHeaderBlock(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  run: RunRecord,
-  currentStreak: number,
-  palette: CanvasPalette,
-  logoImage: HTMLImageElement | null
-): void {
-  const marginX = 72;
-  const dateLabel = new Date(run.dateIso).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-
-  let wordmarkX = marginX;
-  if (logoImage && logoImage.complete && logoImage.naturalWidth > 0) {
-    const logoHeight = 44;
-    const logoWidth =
-      (logoImage.naturalWidth / logoImage.naturalHeight) * logoHeight;
-    ctx.drawImage(logoImage, marginX, 62, logoWidth, logoHeight);
-    wordmarkX = marginX + logoWidth + 14;
-  } else {
-    drawFallbackVectorMark(ctx, marginX, 62, 44, palette);
-    wordmarkX = marginX + 44 + 14;
-  }
-
-  ctx.font = '700 46px "Barlow Condensed", sans-serif';
-  ctx.fillStyle = palette.inkPrimary;
-  ctx.fillText('Exact', wordmarkX, 100);
-  const exactW = ctx.measureText('Exact').width;
-  ctx.fillStyle = palette.accent;
-  ctx.fillText('Run', wordmarkX + exactW, 100);
-
-  // Right-side Date + Streak Badge
-  ctx.font = '500 25px "Plus Jakarta Sans", sans-serif';
-  const dateWidth = ctx.measureText(dateLabel).width;
-  const dateX = width - marginX - dateWidth;
-  ctx.fillStyle = palette.inkSecondary;
-  ctx.fillText(dateLabel, dateX, 98);
-
-  const badgeText = currentStreak > 0 ? `${currentStreak}d Streak` : 'Verified GPS';
-  ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
-  const badgeTextW = ctx.measureText(badgeText).width;
-  const badgeW = badgeTextW + 28;
-  const badgeH = 38;
-  const badgeX = dateX - badgeW - 18;
-  const badgeY = 70;
-
-  if (badgeX > wordmarkX + exactW + 96) {
-    traceRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 10);
-    ctx.fillStyle = currentStreak > 0 ? palette.streakFill : palette.pillFill;
-    ctx.fill();
-    ctx.strokeStyle = currentStreak > 0 ? palette.streakBorder : palette.pillBorder;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = currentStreak > 0 ? palette.streakText : palette.pillText;
-    ctx.fillText(badgeText, badgeX + 14, badgeY + 26);
-  }
-
-  ctx.fillStyle = palette.inkPrimary;
-  ctx.font = '600 35px "Plus Jakarta Sans", sans-serif';
-  const safeTitle = fitTextWithEllipsis(ctx, run.title, width - marginX * 2);
-  ctx.fillText(safeTitle, marginX, 166);
-}
-
-function getSummarySplits(run: RunRecord): {
-  modeLabel: string;
-  items: Array<{ label: string; pace: string }>;
-  totalCount: number;
-  bestPace: number | null;
-} {
-  const full1k = run.splits.filter((s) => !s.isPartial);
-  const useHalfKm = full1k.length === 0;
-  const source: SplitRecord[] = useHalfKm ? getRunHalfKmSplits(run) : run.splits;
-  const modeLabel = useHalfKm ? '500M SPLITS' : '1 KM SPLITS';
-
-  const items = source.slice(0, 4).map((split) => ({
-    label: useHalfKm
-      ? formatHalfKmMarkLabel(split)
-      : split.isPartial && split.partialDistanceKm
-      ? `+${split.partialDistanceKm.toFixed(2)}k`
-      : `Km ${split.kmIndex}`,
-    pace: `${formatPace(split.paceSecPerKm)} /km`,
-  }));
-
-  const fullOnly = source.filter((s) => !s.isPartial);
-  const bestPool = fullOnly.length > 0 ? fullOnly : source;
-  const bestPace =
-    bestPool.length > 0 ? Math.min(...bestPool.map((s) => s.paceSecPerKm)) : null;
-
-  return {
-    modeLabel,
-    items,
-    totalCount: source.length,
-    bestPace,
-  };
-}
-
-function drawSplitsPanel(
-  ctx: CanvasRenderingContext2D,
-  run: RunRecord,
-  box: { x: number; y: number; w: number; h: number },
-  palette: CanvasPalette
-): void {
-  traceRoundedRect(ctx, box.x, box.y, box.w, box.h, 20);
-  ctx.fillStyle = palette.panelFill;
-  ctx.fill();
-  ctx.strokeStyle = palette.panelBorder;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  const summary = getSummarySplits(run);
-  const padX = 24;
-  const headerY = box.y + 34;
-
-  ctx.fillStyle = palette.inkSecondary;
-  ctx.font = '700 19px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(summary.modeLabel, box.x + padX, headerY);
-
-  if (summary.bestPace !== null) {
-    const rightMeta =
-      summary.totalCount > 4
-        ? `Top 4 of ${summary.totalCount} · Best ${formatPace(summary.bestPace)} /km`
-        : `Best ${formatPace(summary.bestPace)} /km`;
-    ctx.font = '600 19px "JetBrains Mono", monospace';
-    ctx.fillStyle = palette.accent;
-    const rw = ctx.measureText(rightMeta).width;
-    ctx.fillText(rightMeta, box.x + box.w - padX - rw, headerY);
-  }
-
-  if (summary.items.length === 0) {
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(
-      'Runs over 0.05 km record live 500m & 1 km split telemetry here.',
-      box.x + padX,
-      box.y + 82
-    );
-    return;
-  }
-
-  const gap = 14;
-  const innerW = box.w - padX * 2;
-  const cols = Math.max(2, summary.items.length);
-  const cellW = (innerW - gap * (cols - 1)) / cols;
-  const cellY = box.y + 48;
-  const cellH = box.h - 62;
-
-  summary.items.forEach((item, idx) => {
-    const cx = box.x + padX + idx * (cellW + gap);
-    traceRoundedRect(ctx, cx, cellY, cellW, cellH, 12);
-    ctx.fillStyle = palette.pillFill;
-    ctx.fill();
-    ctx.strokeStyle = palette.pillBorder;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(
-      fitTextWithEllipsis(ctx, item.label, cellW - 24),
-      cx + 12,
-      cellY + 26
-    );
-
-    ctx.fillStyle = palette.inkPrimary;
-    ctx.font = '700 25px "JetBrains Mono", monospace';
-    ctx.fillText(
-      fitTextWithEllipsis(ctx, item.pace, cellW - 24),
-      cx + 12,
-      cellY + 56
-    );
-  });
-}
-
-function drawFooter(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  palette: CanvasPalette
-): void {
-  ctx.fillStyle = palette.inkSecondary;
-  ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('1D Kalman Filtered GPS · ExactRun', 72, height - 40);
-
-  const site = 'exactrun-pwa.vercel.app';
-  const sw = ctx.measureText(site).width;
-  ctx.fillText(site, width - 72 - sw, height - 40);
-}
-
-function renderClassicClean(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  format: ShareCardFormat,
-  run: RunRecord,
-  calories: number,
-  currentStreak: number,
-  palette: CanvasPalette,
-  logoImage: HTMLImageElement | null
-): void {
-  const isStory = format === 'story';
-  const splitsH = isStory ? 136 : 122;
-  const splitsY = height - 76 - splitsH;
-
-  const routeBox = {
-    x: 78,
-    y: 204,
-    w: width - 156,
-    h: isStory ? 840 : 344,
-    pad: isStory ? 56 : 42,
-  };
-  const routeBottom = routeBox.y + routeBox.h;
-
-  drawCartographicBackdrop(ctx, width, height, palette, routeBox.y + routeBox.h / 2);
-
-  const topScrim = ctx.createLinearGradient(0, 0, 0, 240);
-  topScrim.addColorStop(0, palette.scrimTopStart);
-  topScrim.addColorStop(0.65, palette.scrimTopMid);
-  topScrim.addColorStop(1, palette.scrimTopEnd);
-  ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, width, 240);
-
-  const bottomScrimStart = routeBottom - 60;
-  const bottomScrim = ctx.createLinearGradient(0, bottomScrimStart, 0, height);
-  bottomScrim.addColorStop(0, palette.scrimBottomStart);
-  bottomScrim.addColorStop(0.24, palette.scrimBottomMid);
-  bottomScrim.addColorStop(0.55, palette.scrimBottomEnd);
-  bottomScrim.addColorStop(1, palette.scrimBottomEnd);
-  ctx.fillStyle = bottomScrim;
-  ctx.fillRect(0, bottomScrimStart, width, height - bottomScrimStart);
-
-  drawRouteInBox(ctx, run.route, routeBox, palette);
-  drawHeaderBlock(ctx, width, run, currentStreak, palette, logoImage);
-
-  const divY = routeBottom + (isStory ? 44 : 24);
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(72, divY);
-  ctx.lineTo(width - 72, divY);
-  ctx.stroke();
-
-  ctx.fillStyle = palette.inkSecondary;
-  ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Exact Distance', 72, divY + (isStory ? 54 : 40));
-
-  ctx.fillStyle = palette.inkPrimary;
-  ctx.font = isStory
-    ? '700 146px "Barlow Condensed", sans-serif'
-    : '700 112px "Barlow Condensed", sans-serif';
-  const distStr = run.distanceKm.toFixed(3);
-  const distBaseline = divY + (isStory ? 182 : 138);
-  ctx.fillText(distStr, 72, distBaseline);
-  const distW = ctx.measureText(distStr).width;
-
-  ctx.fillStyle = palette.accent;
-  ctx.font = isStory
-    ? '700 50px "Plus Jakarta Sans", sans-serif'
-    : '700 42px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('km', 88 + distW, distBaseline);
-
-  const statsY = divY + (isStory ? 276 : 196);
-  const cols = [
-    { label: 'Duration', value: formatDuration(run.durationSec) },
-    { label: 'Avg Pace', value: `${formatPace(run.avgPaceSecPerKm)} /km` },
-    { label: 'Calories', value: `${calories} kcal` },
-  ];
-  cols.forEach((col, i) => {
-    const cx = 72 + i * 324;
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(col.label, cx, statsY);
-
-    ctx.fillStyle = palette.inkPrimary;
-    ctx.font = isStory
-      ? '700 46px "JetBrains Mono", monospace'
-      : '700 40px "JetBrains Mono", monospace';
-    ctx.fillText(fitTextWithEllipsis(ctx, col.value, 300), cx, statsY + (isStory ? 60 : 52));
-  });
-
-  drawSplitsPanel(ctx, run, { x: 72, y: splitsY, w: width - 144, h: splitsH }, palette);
-  drawFooter(ctx, width, height, palette);
-}
-
-function renderCompactStrip(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  format: ShareCardFormat,
-  run: RunRecord,
-  calories: number,
-  currentStreak: number,
-  palette: CanvasPalette,
-  logoImage: HTMLImageElement | null
-): void {
-  const isStory = format === 'story';
-  const splitsH = isStory ? 136 : 122;
-  const splitsY = height - 76 - splitsH;
-
-  drawCartographicBackdrop(ctx, width, height, palette, height * 0.44);
-
-  const topScrim = ctx.createLinearGradient(0, 0, 0, 220);
-  topScrim.addColorStop(0, palette.scrimTopStart);
-  topScrim.addColorStop(0.75, palette.scrimTopMid);
-  topScrim.addColorStop(1, palette.scrimTopEnd);
-  ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, width, 220);
-
-  drawHeaderBlock(ctx, width, run, currentStreak, palette, logoImage);
-
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(72, 198);
-  ctx.lineTo(width - 72, 198);
-  ctx.stroke();
-
-  const stripH = isStory ? 226 : 174;
-  const stripY = splitsY - 22 - stripH;
-  const frame = {
-    x: 72,
-    y: 222,
-    w: width - 144,
-    h: stripY - 22 - 222,
-  };
-
+  // End marker (brand green core, crisp white ring)
   ctx.save();
-  traceRoundedRect(ctx, frame.x, frame.y, frame.w, frame.h, 28);
-  ctx.fillStyle = palette.panelFill;
-  ctx.fill();
-  ctx.strokeStyle = palette.panelBorder;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.clip();
-
-  ctx.strokeStyle = palette.gridLine;
-  ctx.lineWidth = 1;
-  for (let gx = frame.x + 64; gx < frame.x + frame.w; gx += 64) {
-    ctx.beginPath();
-    ctx.moveTo(gx, frame.y);
-    ctx.lineTo(gx, frame.y + frame.h);
-    ctx.stroke();
-  }
-  for (let gy = frame.y + 64; gy < frame.y + frame.h; gy += 64) {
-    ctx.beginPath();
-    ctx.moveTo(frame.x, gy);
-    ctx.lineTo(frame.x + frame.w, gy);
-    ctx.stroke();
-  }
-
-  drawRouteInBox(
-    ctx,
-    run.route,
-    { x: frame.x, y: frame.y, w: frame.w, h: frame.h, pad: isStory ? 64 : 46 },
-    palette
-  );
-  ctx.restore();
-
-  const strip = { x: 72, y: stripY, w: width - 144, h: stripH };
-  traceRoundedRect(ctx, strip.x, strip.y, strip.w, strip.h, 24);
-  ctx.fillStyle = palette.panelFill;
-  ctx.fill();
-  ctx.strokeStyle = palette.panelBorder;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  const metrics = [
-    { label: 'Distance', value: run.distanceKm.toFixed(2), unit: 'km', accent: true },
-    { label: 'Avg Pace', value: formatPace(run.avgPaceSecPerKm), unit: '/km', accent: false },
-    { label: 'Duration', value: formatDuration(run.durationSec), unit: 'time', accent: false },
-    { label: 'Calories', value: `${calories}`, unit: 'kcal', accent: false },
-  ];
-
-  const colW = strip.w / metrics.length;
-  metrics.forEach((m, idx) => {
-    const colX = strip.x + idx * colW;
-    if (idx > 0) {
-      ctx.strokeStyle = palette.divider;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(colX, strip.y + 30);
-      ctx.lineTo(colX, strip.y + strip.h - 30);
-      ctx.stroke();
-    }
-
-    const padLeft = colX + 24;
-    const maxCellW = colW - 36;
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(m.label, padLeft, strip.y + (isStory ? 62 : 48));
-
-    ctx.fillStyle = m.accent ? palette.accent : palette.inkPrimary;
-    ctx.font = isStory
-      ? '700 42px "JetBrains Mono", monospace'
-      : '700 36px "JetBrains Mono", monospace';
-    ctx.fillText(
-      fitTextWithEllipsis(ctx, m.value, maxCellW),
-      padLeft,
-      strip.y + (isStory ? 124 : 102)
-    );
-
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 19px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(m.unit, padLeft, strip.y + (isStory ? 168 : 140));
-  });
-
-  drawSplitsPanel(ctx, run, { x: 72, y: splitsY, w: width - 144, h: splitsH }, palette);
-  drawFooter(ctx, width, height, palette);
-}
-
-function renderHeroStat(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  format: ShareCardFormat,
-  run: RunRecord,
-  calories: number,
-  currentStreak: number,
-  palette: CanvasPalette,
-  logoImage: HTMLImageElement | null
-): void {
-  const isStory = format === 'story';
-  const splitsH = isStory ? 136 : 122;
-  const splitsY = height - 76 - splitsH;
-
-  drawCartographicBackdrop(ctx, width, height, palette, height * 0.56);
-
-  const heroEnd = isStory ? 460 : 390;
-  const topScrim = ctx.createLinearGradient(0, 0, 0, heroEnd);
-  topScrim.addColorStop(0, palette.scrimBottomEnd);
-  topScrim.addColorStop(0.75, palette.scrimTopStart);
-  topScrim.addColorStop(1, palette.scrimTopEnd);
-  ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, width, heroEnd);
-
-  const bottomScrimY = splitsY - 220;
-  const bottomScrim = ctx.createLinearGradient(0, bottomScrimY, 0, height);
-  bottomScrim.addColorStop(0, palette.scrimBottomStart);
-  bottomScrim.addColorStop(0.32, palette.scrimBottomMid);
-  bottomScrim.addColorStop(1, palette.scrimBottomEnd);
-  ctx.fillStyle = bottomScrim;
-  ctx.fillRect(0, bottomScrimY, width, height - bottomScrimY);
-
-  drawHeaderBlock(ctx, width, run, currentStreak, palette, logoImage);
-
-  ctx.fillStyle = palette.inkSecondary;
-  ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Exact Distance', 72, isStory ? 248 : 224);
-
-  ctx.fillStyle = palette.inkPrimary;
-  ctx.font = isStory
-    ? '700 184px "Barlow Condensed", sans-serif'
-    : '700 138px "Barlow Condensed", sans-serif';
-  const distStr = run.distanceKm.toFixed(3);
-  const heroDistY = isStory ? 412 : 344;
-  ctx.fillText(distStr, 70, heroDistY);
-  const distW = ctx.measureText(distStr).width;
-
-  ctx.fillStyle = palette.accent;
-  ctx.font = isStory
-    ? '700 54px "Plus Jakarta Sans", sans-serif'
-    : '700 46px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('km', 88 + distW, heroDistY);
-
-  const topRuleY = isStory ? 454 : 374;
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 2;
+  ctx.shadowColor = 'rgba(5, 150, 105, 0.35)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = CARD_PALETTE.endFill;
+  ctx.strokeStyle = CARD_PALETTE.endStroke;
+  ctx.lineWidth = isStory ? 5.5 : 4.5;
   ctx.beginPath();
-  ctx.moveTo(72, topRuleY);
-  ctx.lineTo(width - 72, topRuleY);
-  ctx.stroke();
-
-  const statsStripH = isStory ? 132 : 114;
-  const statsDivY = splitsY - 22 - statsStripH;
-  const routeFrame = {
-    x: 72,
-    y: topRuleY + 22,
-    w: width - 144,
-    h: statsDivY - 22 - (topRuleY + 22),
-  };
-
-  ctx.save();
-  traceRoundedRect(ctx, routeFrame.x, routeFrame.y, routeFrame.w, routeFrame.h, 28);
-  ctx.fillStyle = palette.panelFill;
+  ctx.arc(ex, ey, endRadius, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = palette.panelBorder;
-  ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.clip();
-
-  ctx.strokeStyle = palette.gridLine;
-  ctx.lineWidth = 1;
-  for (let gx = routeFrame.x + 64; gx < routeFrame.x + routeFrame.w; gx += 64) {
-    ctx.beginPath();
-    ctx.moveTo(gx, routeFrame.y);
-    ctx.lineTo(gx, routeFrame.y + routeFrame.h);
-    ctx.stroke();
-  }
-  for (let gy = routeFrame.y + 64; gy < routeFrame.y + routeFrame.h; gy += 64) {
-    ctx.beginPath();
-    ctx.moveTo(routeFrame.x, gy);
-    ctx.lineTo(routeFrame.x + routeFrame.w, gy);
-    ctx.stroke();
-  }
-
-  drawRouteInBox(
-    ctx,
-    run.route,
-    {
-      x: routeFrame.x,
-      y: routeFrame.y,
-      w: routeFrame.w,
-      h: routeFrame.h,
-      pad: isStory ? 56 : 38,
-    },
-    palette
-  );
   ctx.restore();
-
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(72, statsDivY);
-  ctx.lineTo(width - 72, statsDivY);
-  ctx.stroke();
-
-  const statsY = statsDivY + (isStory ? 44 : 38);
-  const cols = [
-    { label: 'Avg Pace', value: `${formatPace(run.avgPaceSecPerKm)} /km` },
-    { label: 'Duration', value: formatDuration(run.durationSec) },
-    { label: 'Calories', value: `${calories} kcal` },
-  ];
-  cols.forEach((col, i) => {
-    const cx = 72 + i * 324;
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(col.label, cx, statsY);
-
-    ctx.fillStyle = palette.inkPrimary;
-    ctx.font = isStory
-      ? '700 46px "JetBrains Mono", monospace'
-      : '700 40px "JetBrains Mono", monospace';
-    ctx.fillText(fitTextWithEllipsis(ctx, col.value, 300), cx, statsY + (isStory ? 58 : 50));
-  });
-
-  drawSplitsPanel(ctx, run, { x: 72, y: splitsY, w: width - 144, h: splitsH }, palette);
-  drawFooter(ctx, width, height, palette);
 }
 
 function renderShareCardCanvas(
   canvas: HTMLCanvasElement,
   run: RunRecord,
   calories: number,
-  currentStreak: number,
-  variant: ShareCardVariant,
   format: ShareCardFormat,
-  theme: AppTheme,
   logoImage: HTMLImageElement | null
 ): void {
   const dims = FORMAT_DIMENSIONS[format];
-  canvas.width = dims.width;
-  canvas.height = dims.height;
+  const { width, height } = dims;
+  const isStory = format === 'story';
+
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const palette = getPalette(theme);
+  const marginX = isStory ? 72 : 64;
+  const contentW = width - marginX * 2;
+  const safeRoute = sanitizeRoute(run.route);
 
-  if (variant === 'compact') {
-    renderCompactStrip(
-      ctx,
-      dims.width,
-      dims.height,
-      format,
-      run,
-      calories,
-      currentStreak,
-      palette,
-      logoImage
-    );
-  } else if (variant === 'hero') {
-    renderHeroStat(
-      ctx,
-      dims.width,
-      dims.height,
-      format,
-      run,
-      calories,
-      currentStreak,
-      palette,
-      logoImage
-    );
+  // Key vertical anchors
+  const divBelowRouteY = isStory ? 1272 : 624;
+  const footerRuleY = isStory ? 1808 : 988;
+  const footerTextY = isStory ? 1862 : 1036;
+
+  // Measure title lines first so the map frame automatically uses all remaining hero space
+  ctx.font = isStory
+    ? '600 40px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
+  const titleLines = wrapTextLines(ctx, run.title, contentW, 2);
+  const titleStartY = isStory ? 196 : 150;
+  const titleLineHeight = isStory ? 50 : 42;
+  const titleBottomY = titleStartY + (titleLines.length - 1) * titleLineHeight;
+
+  const routeBoxTop = titleBottomY + (isStory ? 44 : 26);
+  const routeBoxBottom = divBelowRouteY - (isStory ? 34 : 22);
+  const routeBox = {
+    x: marginX,
+    y: routeBoxTop,
+    w: contentW,
+    h: Math.max(200, routeBoxBottom - routeBoxTop),
+    pad: isStory ? 62 : 44,
+  };
+
+  // 1. Subtle white/very-light cartographic background
+  drawCartographicCanvas(ctx, width, height, routeBox.y + routeBox.h / 2);
+
+  // Soft top scrim for clean header legibility
+  const topScrimH = routeBoxTop + 28;
+  const topScrim = ctx.createLinearGradient(0, 0, 0, topScrimH);
+  topScrim.addColorStop(0, '#FFFFFF');
+  topScrim.addColorStop(0.76, 'rgba(255, 255, 255, 0.96)');
+  topScrim.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = topScrim;
+  ctx.fillRect(0, 0, width, topScrimH);
+
+  // Soft bottom scrim for crisp white distance & metrics foundation
+  const bottomScrimStart = divBelowRouteY - 64;
+  const bottomScrim = ctx.createLinearGradient(0, bottomScrimStart, 0, height);
+  bottomScrim.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  bottomScrim.addColorStop(0.14, 'rgba(255, 255, 255, 0.96)');
+  bottomScrim.addColorStop(0.28, '#FFFFFF');
+  bottomScrim.addColorStop(1, '#FFFFFF');
+  ctx.fillStyle = bottomScrim;
+  ctx.fillRect(0, bottomScrimStart, width, height - bottomScrimStart);
+
+  // 2. Subtle card perimeter border for clean contrast when shared on white feeds
+  ctx.strokeStyle = CARD_PALETTE.mapFrameBorder;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+
+  // 3. Prominent GPS Route Map (main hero visual)
+  drawRouteInBox(ctx, safeRoute, routeBox, isStory);
+
+  // 4. Top Header: ExactRun Logo (left) & Run Date (right)
+  const logoH = isStory ? 50 : 44;
+  const logoY = isStory ? 68 : 48;
+  let wordmarkX = marginX;
+
+  if (logoImage && logoImage.complete && logoImage.naturalWidth > 0) {
+    const logoW = (logoImage.naturalWidth / logoImage.naturalHeight) * logoH;
+    ctx.drawImage(logoImage, marginX, logoY, logoW, logoH);
+    wordmarkX = marginX + logoW + 14;
   } else {
-    renderClassicClean(
-      ctx,
-      dims.width,
-      dims.height,
-      format,
-      run,
-      calories,
-      currentStreak,
-      palette,
-      logoImage
-    );
+    drawFallbackVectorMark(ctx, marginX, logoY, logoH);
+    wordmarkX = marginX + logoH + 14;
   }
+
+  const wordmarkFontSize = isStory ? 52 : 44;
+  const wordmarkBaseline = logoY + logoH - (isStory ? 6 : 5);
+  ctx.font = `700 ${wordmarkFontSize}px "Barlow Condensed", system-ui, sans-serif`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = CARD_PALETTE.navy;
+  ctx.fillText('Exact', wordmarkX, wordmarkBaseline);
+  const exactW = ctx.measureText('Exact').width;
+  ctx.fillStyle = CARD_PALETTE.brandGreen;
+  ctx.fillText('Run', wordmarkX + exactW, wordmarkBaseline);
+
+  const dateLabel = formatSafeDate(run.dateIso);
+  ctx.font = isStory
+    ? '500 28px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillStyle = CARD_PALETTE.muted;
+  const dateW = ctx.measureText(dateLabel).width;
+  ctx.fillText(dateLabel, width - marginX - dateW, wordmarkBaseline - 2);
+
+  // 5. Run Title below header
+  ctx.fillStyle = CARD_PALETTE.navy;
+  ctx.font = isStory
+    ? '600 40px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
+  titleLines.forEach((line, idx) => {
+    ctx.fillText(line, marginX, titleStartY + idx * titleLineHeight);
+  });
+
+  // 6. Divider below GPS route map
+  ctx.strokeStyle = CARD_PALETTE.divider;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(marginX, divBelowRouteY);
+  ctx.lineTo(width - marginX, divBelowRouteY);
+  ctx.stroke();
+
+  // 7. Exact Distance — Large, bold tabular hero value + green "km" unit
+  const distLabelY = divBelowRouteY + (isStory ? 66 : 48);
+  ctx.fillStyle = CARD_PALETTE.muted;
+  ctx.font = isStory
+    ? '600 28px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('Exact Distance', marginX, distLabelY);
+
+  const distValue = formatSafeDistance(run.distanceKm);
+  const distFontSize = isStory ? 196 : 138;
+  const distBaseline = divBelowRouteY + (isStory ? 242 : 172);
+  ctx.fillStyle = CARD_PALETTE.navy;
+  ctx.font = `700 ${distFontSize}px "Barlow Condensed", system-ui, sans-serif`;
+  ctx.fillText(distValue, marginX - 3, distBaseline);
+  const distW = ctx.measureText(distValue).width;
+
+  ctx.fillStyle = CARD_PALETTE.brandGreen;
+  ctx.font = isStory
+    ? '700 60px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '700 46px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('km', marginX + distW + 14, distBaseline);
+
+  // 8. Clean 3-column metrics strip: Duration | Avg Pace | Calories
+  const statsLabelY = divBelowRouteY + (isStory ? 364 : 254);
+  const statsValueY = statsLabelY + (isStory ? 66 : 52);
+  const colW = contentW / 3;
+
+  const metrics = [
+    { label: 'Duration', value: formatSafeDuration(run) },
+    { label: 'Avg Pace', value: formatSafePace(run.avgPaceSecPerKm) },
+    { label: 'Calories', value: formatSafeCalories(calories) },
+  ];
+
+  metrics.forEach((metric, idx) => {
+    const colX = marginX + idx * colW;
+    ctx.fillStyle = CARD_PALETTE.muted;
+    ctx.font = isStory
+      ? '500 26px "Plus Jakarta Sans", system-ui, sans-serif'
+      : '500 23px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(metric.label, colX, statsLabelY);
+
+    ctx.fillStyle = CARD_PALETTE.navy;
+    ctx.font = isStory
+      ? '700 48px "JetBrains Mono", ui-monospace, monospace'
+      : '700 39px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillText(
+      fitTextWithEllipsis(ctx, metric.value, colW - 18),
+      colX,
+      statsValueY
+    );
+  });
+
+  // 9. Footer branding
+  ctx.strokeStyle = CARD_PALETTE.divider;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(marginX, footerRuleY);
+  ctx.lineTo(width - marginX, footerRuleY);
+  ctx.stroke();
+
+  ctx.fillStyle = CARD_PALETTE.muted;
+  ctx.font = isStory
+    ? '500 23px "Plus Jakarta Sans", system-ui, sans-serif'
+    : '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('1D Kalman Filtered GPS · ExactRun', marginX, footerTextY);
+
+  const site = 'exactrun-pwa.vercel.app';
+  const siteW = ctx.measureText(site).width;
+  ctx.fillText(site, width - marginX - siteW, footerTextY);
 }
 
 export function ShareCardModal({
   run,
   calories,
-  currentStreak = 0,
-  theme,
   onClose,
 }: ShareCardModalProps) {
-  const [variant, setVariant] = useState<ShareCardVariant>('classic');
   const [format, setFormat] = useState<ShareCardFormat>('story');
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const dims = FORMAT_DIMENSIONS[format];
 
+  // Always load the light-surface brand mark to match the white/very-light share card
   useEffect(() => {
     let active = true;
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.src = theme === 'dark' ? '/brand-mark-dark.png' : '/brand-mark-light.png';
+    img.src = '/brand-mark-light.png';
     if (img.complete && img.naturalWidth > 0) {
       setLogoImage(img);
     } else {
@@ -986,37 +709,19 @@ export function ShareCardModal({
     return () => {
       active = false;
     };
-  }, [theme]);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
 
-    renderShareCardCanvas(
-      canvas,
-      run,
-      calories,
-      currentStreak,
-      variant,
-      format,
-      theme,
-      logoImage
-    );
+    renderShareCardCanvas(canvas, run, calories, format, logoImage);
 
     if (document.fonts && document.fonts.ready) {
       void document.fonts.ready.then(() => {
         if (!cancelled && canvasRef.current) {
-          renderShareCardCanvas(
-            canvasRef.current,
-            run,
-            calories,
-            currentStreak,
-            variant,
-            format,
-            theme,
-            logoImage
-          );
+          renderShareCardCanvas(canvasRef.current, run, calories, format, logoImage);
         }
       });
     }
@@ -1024,36 +729,63 @@ export function ShareCardModal({
     return () => {
       cancelled = true;
     };
-  }, [run, calories, currentStreak, variant, format, theme, logoImage]);
+  }, [run, calories, format, logoImage]);
 
-  const handleDownload = () => {
+  const ensureFreshCanvas = async (): Promise<HTMLCanvasElement | null> => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const dataUrl = canvas.toDataURL('image/png');
-    const link = document.createElement('a');
-    const dateTag = run.dateIso.slice(0, 10);
-    link.download = `exactrun-${format}-${variant}-${dateTag}.png`;
-    link.href = dataUrl;
-    link.click();
-    setShareNote(`Card PNG (${dims.label}) downloaded.`);
+    if (!canvas) return null;
+    if (document.fonts && document.fonts.ready) {
+      try {
+        await document.fonts.ready;
+      } catch {
+        // Proceed with fallback system fonts if font promise rejects
+      }
+    }
+    renderShareCardCanvas(canvas, run, calories, format, logoImage);
+    return canvas;
+  };
+
+  const handleDownload = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const canvas = await ensureFreshCanvas();
+      if (!canvas) return;
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      const dateTag = getSafeFileDateTag(run.dateIso);
+      link.download = `exactrun-${format}-${dateTag}.png`;
+      link.href = dataUrl;
+      link.click();
+      setShareNote(`Card PNG (${dims.label}) downloaded.`);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const handleNativeShare = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
+    if (isExporting) return;
+    setIsExporting(true);
     try {
+      const canvas = await ensureFreshCanvas();
+      if (!canvas) return;
+
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, 'image/png')
       );
       if (!blob) {
-        handleDownload();
+        const dataUrl = canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.download = `exactrun-${format}-${getSafeFileDateTag(run.dateIso)}.png`;
+        link.href = dataUrl;
+        link.click();
+        setShareNote(`Card PNG (${dims.label}) downloaded.`);
         return;
       }
 
       const file = new File(
         [blob],
-        `exactrun-${format}-${variant}-${run.dateIso.slice(0, 10)}.png`,
+        `exactrun-${format}-${getSafeFileDateTag(run.dateIso)}.png`,
         { type: 'image/png' }
       );
 
@@ -1063,15 +795,35 @@ export function ShareCardModal({
         navigator.canShare({ files: [file] })
       ) {
         await navigator.share({
-          title: run.title,
-          text: `${run.distanceKm.toFixed(3)} km in ${formatDuration(run.durationSec)} (${formatPace(run.avgPaceSecPerKm)} /km) on ExactRun`,
+          title: run.title || 'ExactRun Session',
+          text: `${formatSafeDistance(run.distanceKm)} km in ${formatSafeDuration(run)} (${formatSafePace(run.avgPaceSecPerKm)}) on ExactRun`,
           files: [file],
         });
+        setShareNote('Share sheet opened.');
         return;
       }
-      handleDownload();
-    } catch {
-      handleDownload();
+
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.download = `exactrun-${format}-${getSafeFileDateTag(run.dateIso)}.png`;
+      link.href = dataUrl;
+      link.click();
+      setShareNote(`Card PNG (${dims.label}) downloaded.`);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const dataUrl = canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.download = `exactrun-${format}-${getSafeFileDateTag(run.dateIso)}.png`;
+        link.href = dataUrl;
+        link.click();
+        setShareNote(`Card PNG (${dims.label}) downloaded.`);
+      }
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -1080,17 +832,15 @@ export function ShareCardModal({
     { value: 'square', label: FORMAT_DIMENSIONS.square.label },
   ];
 
-  const variantOptions: Array<{ value: ShareCardVariant; label: string }> =
-    VARIANT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }));
-
   return (
     <Dialog
       title="Share Run Card"
+      subtitle="High-resolution PNG export"
       ariaLabel="Share Run Card"
       closeLabel="Close share preview"
       maxWidth="md"
       onClose={onClose}
-      bodyClassName="space-y-3.5 p-5"
+      bodyClassName="space-y-3.5 p-4 sm:p-5"
     >
       {/* Export Aspect Ratio Selector: 9:16 Story & 1:1 Square */}
       <SegmentedControl
@@ -1105,30 +855,17 @@ export function ShareCardModal({
         fullWidth
       />
 
-      {/* 3 Distinct Card Style Selector */}
-      <SegmentedControl
-        ariaLabel="Share Card Style"
-        options={variantOptions}
-        value={variant}
-        onChange={(nextVariant) => {
-          setVariant(nextVariant);
-          setShareNote(null);
-        }}
-        size="sm"
-        fullWidth
-      />
-
       {/* High-Resolution HTML5 Canvas Preview */}
-      <div className="flex items-center justify-center overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt p-2">
+      <div className="flex items-center justify-center overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt p-2.5 sm:p-3">
         <canvas
           ref={canvasRef}
           width={dims.width}
           height={dims.height}
-          aria-label={`${run.title} ${dims.label} ${variant} share card canvas preview`}
-          className={`block w-auto max-w-full rounded-er-sm shadow-er-card ${
+          aria-label={`${run.title} ${dims.label} share card preview`}
+          className={`block w-auto max-w-full rounded-er-sm shadow-er-elevated ${
             format === 'story'
-              ? 'aspect-[9/16] max-h-[46vh]'
-              : 'aspect-square max-h-[44vh]'
+              ? 'aspect-[9/16] max-h-[58vh]'
+              : 'aspect-square max-h-[50vh]'
           }`}
         />
       </div>
@@ -1143,20 +880,22 @@ export function ShareCardModal({
         <Button
           variant="outline"
           size="md"
-          onClick={handleDownload}
-          className="text-xs"
+          disabled={isExporting}
+          onClick={() => void handleDownload()}
+          className="text-xs sm:text-sm"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
-          <span>Download PNG</span>
+          <span>{isExporting ? 'Preparing…' : 'Download PNG'}</span>
         </Button>
         <Button
           variant="primary"
           size="md"
+          disabled={isExporting}
           onClick={() => void handleNativeShare()}
-          className="text-xs"
+          className="text-xs sm:text-sm"
         >
           <Share2 className="h-4 w-4" aria-hidden="true" />
-          <span>Share Card</span>
+          <span>{isExporting ? 'Preparing…' : 'Share Card'}</span>
         </Button>
       </div>
     </Dialog>
