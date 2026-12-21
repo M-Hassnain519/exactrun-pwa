@@ -207,6 +207,18 @@ export function ProfileScreen({
           Number.isFinite(parsedInchesRaw) ? parsedInchesRaw : 0
         );
 
+  const trimmedAge = ageInput.trim();
+  const parsedAgeNumber = trimmedAge !== '' ? Number(trimmedAge) : null;
+  const hasValidNumericAge =
+    !ageInvalid &&
+    parsedAgeRaw !== null &&
+    parsedAgeNumber !== null &&
+    Number.isFinite(parsedAgeNumber) &&
+    parsedAgeNumber >= 10 &&
+    parsedAgeNumber <= 120;
+  const isAdultAge = hasValidNumericAge && parsedAgeNumber >= 20;
+  const isUnder20Age = hasValidNumericAge && parsedAgeNumber < 20;
+
   const bmi = calculateBMI(liveWeight, liveHeightCm);
   const bmiMarkerPct = Math.min(
     96,
@@ -575,30 +587,46 @@ export function ProfileScreen({
               <span className="font-display text-5xl leading-none font-bold tabular-nums text-er-primary">
                 {bmi.value.toFixed(1)}
               </span>
-              <StatusBadge tone={bmiBadgeTone}>{bmi.category}</StatusBadge>
+              {isAdultAge ? (
+                <StatusBadge tone={bmiBadgeTone}>{bmi.category}</StatusBadge>
+              ) : (
+                <StatusBadge tone="neutral">Informational estimate</StatusBadge>
+              )}
             </div>
 
-            <div className="mt-4 space-y-2">
-              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-er-surface-muted">
-                <div className="flex h-full w-full">
-                  <div className="h-full w-[17.5%] bg-sky-400" />
-                  <div className="h-full w-[32.5%] bg-emerald-500" />
-                  <div className="h-full w-[25%] bg-amber-400" />
-                  <div className="h-full w-[25%] bg-rose-400" />
+            {isAdultAge ? (
+              <div className="mt-4 space-y-2">
+                <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-er-surface-muted">
+                  <div className="flex h-full w-full">
+                    <div className="h-full w-[17.5%] bg-sky-400" />
+                    <div className="h-full w-[32.5%] bg-emerald-500" />
+                    <div className="h-full w-[25%] bg-amber-400" />
+                    <div className="h-full w-[25%] bg-rose-400" />
+                  </div>
+                  <span
+                    className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-er-primary ring-2 ring-er-surface"
+                    style={{ left: `${bmiMarkerPct}%` }}
+                    aria-hidden="true"
+                  />
                 </div>
-                <span
-                  className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-er-primary ring-2 ring-er-surface"
-                  style={{ left: `${bmiMarkerPct}%` }}
-                  aria-hidden="true"
-                />
+                <div className="er-caption flex justify-between tabular-nums">
+                  <span>&lt;18.5</span>
+                  <span>18.5–24.9</span>
+                  <span>25–29.9</span>
+                  <span>30+</span>
+                </div>
               </div>
-              <div className="er-caption flex justify-between tabular-nums">
-                <span>&lt;18.5</span>
-                <span>18.5–24.9</span>
-                <span>25–29.9</span>
-                <span>30+</span>
-              </div>
-            </div>
+            ) : (
+              <p className="mt-4 rounded-er-sm border border-er-border bg-er-surface-alt px-3 py-2 text-xs leading-relaxed text-er-secondary">
+                {isUnder20Age
+                  ? 'For ages under 20, BMI interpretation requires age-appropriate assessment rather than adult categories.'
+                  : 'Enter a valid age (20+) to show adult BMI classification. Otherwise, BMI is displayed as a numerical estimate only.'}
+              </p>
+            )}
+
+            <p className="er-caption mt-3">
+              BMI is a screening estimate, not a medical diagnosis.
+            </p>
           </div>
 
           <Divider />
