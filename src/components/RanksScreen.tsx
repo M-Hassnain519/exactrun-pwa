@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlertCircle,
   Award,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Crown,
   Flame,
   Lock,
   Medal,
+  Play,
   RefreshCw,
   ShieldCheck,
   Trophy,
+  WifiOff,
 } from 'lucide-react';
 import {
   GamificationState,
@@ -28,6 +34,17 @@ import {
   RANK_TIERS,
   RankTierDefinition,
 } from '../utils/gamification';
+import {
+  Button,
+  Card,
+  Divider,
+  EmptyState,
+  InfoChip,
+  LoadingState,
+  SectionHeader,
+  SegmentedControl,
+  StatusBadge,
+} from './ui';
 
 export type LeaderboardFilter = 'week' | 'overall';
 
@@ -39,7 +56,9 @@ interface RanksScreenProps {
   onGoToTrack: () => void;
 }
 
-function getDivision(tier: RankTier): 'Bronze' | 'Gold' | 'Platinum' {
+type DivisionName = 'Bronze' | 'Gold' | 'Platinum';
+
+function getDivision(tier: RankTier): DivisionName {
   if (tier.startsWith('Platinum')) return 'Platinum';
   if (tier.startsWith('Gold')) return 'Gold';
   return 'Bronze';
@@ -54,30 +73,69 @@ function RankIcon({
 }) {
   const division = getDivision(tier);
   if (division === 'Platinum') {
-    return <Crown className={`${className} text-sky-600 dark:text-sky-400`} />;
+    return (
+      <Crown
+        className={`${className} text-sky-600 dark:text-sky-400`}
+        aria-hidden="true"
+      />
+    );
   }
   if (division === 'Gold') {
-    return <Award className={`${className} text-amber-500 dark:text-amber-400`} />;
+    return (
+      <Award
+        className={`${className} text-amber-500 dark:text-amber-400`}
+        aria-hidden="true"
+      />
+    );
   }
-  return <Medal className={`${className} text-amber-700 dark:text-amber-500`} />;
+  return (
+    <Medal
+      className={`${className} text-amber-700 dark:text-amber-500`}
+      aria-hidden="true"
+    />
+  );
 }
 
 function getRankTextColor(tier: RankTier): string {
   const division = getDivision(tier);
   if (division === 'Platinum') return 'text-sky-700 dark:text-sky-300';
-  if (division === 'Gold') return 'text-amber-600 dark:text-amber-300';
+  if (division === 'Gold') return 'text-amber-700 dark:text-amber-300';
   return 'text-amber-800 dark:text-amber-400';
+}
+
+function getDivisionIconSurface(tier: RankTier): string {
+  const division = getDivision(tier);
+  if (division === 'Platinum') {
+    return 'border-sky-200 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-950/40';
+  }
+  if (division === 'Gold') {
+    return 'border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-950/40';
+  }
+  return 'border-orange-200 bg-orange-50/80 dark:border-amber-700/40 dark:bg-amber-950/35';
 }
 
 function getRankProgressBarColor(tier: RankTier): string {
   const division = getDivision(tier);
   if (division === 'Platinum') return 'bg-sky-600 dark:bg-sky-400';
   if (division === 'Gold') return 'bg-amber-500 dark:bg-amber-400';
-  return 'bg-emerald-600 dark:bg-emerald-500';
+  return 'bg-er-brand';
+}
+
+function getPositionBadgeClass(position: number): string {
+  if (position === 1) {
+    return 'border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-500/45 dark:bg-amber-950/60 dark:text-amber-300';
+  }
+  if (position === 2) {
+    return 'border-er-border-strong bg-er-surface-muted text-er-primary';
+  }
+  if (position === 3) {
+    return 'border-orange-200 bg-orange-50 text-amber-900 dark:border-amber-700/45 dark:bg-amber-950/40 dark:text-amber-400';
+  }
+  return 'border-transparent bg-transparent text-er-muted';
 }
 
 const DIVISION_GROUPS: Array<{
-  division: 'Bronze' | 'Gold' | 'Platinum';
+  division: DivisionName;
   headingColor: string;
   tiers: RankTierDefinition[];
 }> = [
@@ -88,7 +146,7 @@ const DIVISION_GROUPS: Array<{
   },
   {
     division: 'Gold',
-    headingColor: 'text-amber-600 dark:text-amber-300',
+    headingColor: 'text-amber-700 dark:text-amber-300',
     tiers: RANK_TIERS.filter((t) => t.division === 'Gold'),
   },
   {
@@ -107,10 +165,13 @@ export function RanksScreen({
 }: RanksScreenProps) {
   const [cloudEntries, setCloudEntries] = useState<LeaderboardEntry[] | null>(null);
   const [isLoadingBoard, setIsLoadingBoard] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [boardSource, setBoardSource] = useState<'cloud' | 'local'>('local');
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [activeFilter, setActiveFilter] = useState<LeaderboardFilter>('week');
 
+  const isOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
   const showRewardedAdsInfo =
     isRewardedAdsEnabled() || gamification.todayAdsWatched > 0;
 
@@ -146,10 +207,12 @@ export function RanksScreen({
     if (!user || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       setCloudEntries(null);
       setBoardSource('local');
+      setBoardError(null);
       return;
     }
 
     setIsLoadingBoard(true);
+    setBoardError(null);
     try {
       const entries = await fetchWeeklyLeaderboard(
         gamification.currentWeekKey,
@@ -165,6 +228,7 @@ export function RanksScreen({
     } catch {
       setCloudEntries(null);
       setBoardSource('local');
+      setBoardError('Could not load live cloud standings. Showing local standings instead.');
     } finally {
       setIsLoadingBoard(false);
     }
@@ -172,7 +236,12 @@ export function RanksScreen({
 
   useEffect(() => {
     void loadLeaderboard();
-  }, [loadLeaderboard, gamification.weeklyPoints, gamification.totalPoints, gamification.rankTier]);
+  }, [
+    loadLeaderboard,
+    gamification.weeklyPoints,
+    gamification.totalPoints,
+    gamification.rankTier,
+  ]);
 
   const selfDisplayName =
     user?.displayName && !user.displayName.includes('@')
@@ -214,48 +283,54 @@ export function RanksScreen({
 
   const selfIndex = displayedEntries.findIndex((e) => e.isSelf);
   const selfEntry = selfIndex >= 0 ? displayedEntries[selfIndex] : null;
-
   const currentTierIndex = RANK_TIERS.findIndex(
     (t) => t.tier === gamification.rankTier
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-            Weekly Ranks &amp; Standings
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Week {weekLabel} · Mon–Sun
+        <div className="min-w-0">
+          <h1 className="er-screen-title">Ranks &amp; Leaderboard</h1>
+          <p className="mt-1 text-sm text-er-muted">
+            Week {weekLabel} · Mon–Sun cycle
           </p>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="md"
           onClick={onGoToTrack}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+          className="w-full sm:w-auto"
         >
-          Start a Verified Run
-        </button>
+          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+          <span>Start a Verified Run</span>
+        </Button>
       </div>
 
-      {/* Primary Hero Card: Current Tier, Points, Streak & Weekly Progress */}
-      <section
+      {/* A. Current Rank Overview */}
+      <Card
+        as="section"
         aria-label="Current rank, points, and daily streak"
-        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19] dark:shadow-[0_10px_28px_-14px_rgba(16,185,129,0.18)]"
+        padding="md"
+        className="sm:p-6"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-              <RankIcon tier={gamification.rankTier} className="h-6 w-6" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div
+              className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-er-lg border ${getDivisionIconSurface(
+                gamification.rankTier
+              )}`}
+            >
+              <RankIcon tier={gamification.rankTier} className="h-7 w-7" />
             </div>
-            <div>
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Current Rank · Tier {currentTierIndex + 1} of 9
+            <div className="min-w-0">
+              <div className="er-label text-er-muted">
+                Current Rank · Tier {currentTierIndex >= 0 ? currentTierIndex + 1 : 1} of {RANK_TIERS.length}
               </div>
               <div
-                className={`mt-0.5 font-display text-2xl font-bold sm:text-3xl ${getRankTextColor(
+                className={`mt-0.5 font-display text-3xl leading-none font-bold sm:text-4xl ${getRankTextColor(
                   gamification.rankTier
                 )}`}
               >
@@ -264,46 +339,62 @@ export function RanksScreen({
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setRulesExpanded((v) => !v)}
-            className="min-h-[38px] rounded-full border border-slate-200 bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            aria-expanded={rulesExpanded}
           >
-            {rulesExpanded ? 'Hide Rules' : 'Rules'}
-          </button>
+            <span>{rulesExpanded ? 'Hide Rules' : 'Scoring Rules'}</span>
+            {rulesExpanded ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </Button>
         </div>
 
         {/* Next Tier / Floor Progress */}
-        <div className="mt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-800 dark:text-slate-100">
+        <div className="mt-5 space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+            <span className="font-semibold text-er-primary">
               {guidance.targetLabel}
             </span>
-            <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+            <span className="font-mono font-semibold tabular-nums text-er-secondary">
               {gamification.weeklyPoints} / {guidance.targetPoints} pts
             </span>
           </div>
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+
+          <div
+            className="h-2.5 w-full overflow-hidden rounded-full bg-er-surface-muted"
+            role="progressbar"
+            aria-label="Weekly rank tier progress"
+            aria-valuenow={guidance.progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div
-              className={`h-full rounded-full transition-all ${getRankProgressBarColor(
+              className={`h-full rounded-full transition-all duration-200 ${getRankProgressBarColor(
                 gamification.rankTier
               )}`}
               style={{ width: `${guidance.progressPct}%` }}
             />
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-er-muted">
             <span>{guidance.statusLine}</span>
-            <span>
+            <span className="whitespace-nowrap">
               Projected:{' '}
               <strong className={getRankTextColor(guidance.projectedEndOfWeekRank)}>
                 {guidance.projectedEndOfWeekRank}
               </strong>
             </span>
           </div>
+
           {gamification.lastWeekOutcome && (
-            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+            <p className="pt-0.5 text-xs text-er-secondary">
               Last week ({getWeekRangeLabel(gamification.lastWeekOutcome.weekKey)}):{' '}
-              <span className="font-mono font-semibold tabular-nums">
+              <span className="font-mono font-semibold tabular-nums text-er-primary">
                 {gamification.lastWeekOutcome.points} pts
               </span>{' '}
               · {gamification.lastWeekOutcome.previousRank} →{' '}
@@ -314,204 +405,136 @@ export function RanksScreen({
           )}
         </div>
 
-        {/* 3 KPI Columns */}
-        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-3 dark:border-slate-800">
-          <div>
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Total Points
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
+        <Divider className="my-5" />
+
+        {/* Points, Weekly Progress & Streak KPIs (2+1 mobile safe at 320px) */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+          <div className="col-span-2 min-w-0 rounded-er-md bg-er-surface-alt p-3.5 sm:col-span-1">
+            <div className="er-label text-er-muted">Total Points</div>
+            <div className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
+              <span className="er-metric text-2xl leading-none sm:text-3xl">
                 {gamification.totalPoints}
               </span>
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                pts
-              </span>
+              <span className="text-xs font-semibold text-er-muted">pts</span>
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="er-caption mt-1.5 truncate">
               Today: {gamification.todayRunPoints}/{DAILY_RUN_POINTS_CAP} run
               {showRewardedAdsInfo ? ` · ${gamification.todayAdsWatched}/3 ads` : ' pts'}
             </p>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-er-border"
+              role="progressbar"
+              aria-label="Daily run points cap"
+              aria-valuenow={dailyCapPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div
-                className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+                className="h-full rounded-full bg-er-brand transition-all duration-200"
                 style={{ width: `${dailyCapPct}%` }}
               />
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Weekly Points
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="font-mono text-3xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+          <div className="min-w-0 rounded-er-md bg-er-surface-alt p-3.5">
+            <div className="er-label text-er-muted">Weekly Points</div>
+            <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+              <span className="font-mono text-2xl leading-none font-bold tabular-nums text-er-brand-soft-fg sm:text-3xl">
                 {gamification.weeklyPoints}
               </span>
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                pts
-              </span>
+              <span className="text-xs font-semibold text-er-muted">pts</span>
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Resets every Sunday night
-            </p>
+            <p className="er-caption mt-1.5">Resets Sunday night</p>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Daily Streak (2.0+ km)
-            </div>
-            <div className="mt-1 flex items-center gap-2">
+          <div className="min-w-0 rounded-er-md bg-er-surface-alt p-3.5">
+            <div className="er-label text-er-muted">Daily Streak</div>
+            <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap">
               <Flame
                 className={`h-5 w-5 shrink-0 ${
                   gamification.currentStreak > 0
-                    ? 'text-amber-500 dark:text-amber-400'
-                    : 'text-slate-400 dark:text-slate-600'
+                    ? 'text-er-warning-fg'
+                    : 'text-er-disabled'
                 }`}
+                aria-hidden="true"
               />
-              <span className="font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
+              <span className="er-metric text-2xl leading-none sm:text-3xl">
                 {gamification.currentStreak}
               </span>
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-semibold text-er-muted">
                 {gamification.currentStreak === 1 ? 'day' : 'days'}
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="er-caption mt-1.5">
               {gamification.todayQualifiedStreak
                 ? 'Today qualified (+5 pts)'
-                : '2.0+ km today for +5 pts'}
+                : '2.0+ km today (+5 pts)'}
             </p>
           </div>
         </div>
 
+        {/* Expandable Scoring & Rewards Rules */}
         {rulesExpanded && (
-          <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-            <div className="flex items-start gap-2">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <div className="space-y-1.5">
+          <>
+            <Divider className="my-4" />
+            <div className="flex items-start gap-2.5 text-xs text-er-secondary">
+              <ShieldCheck
+                className="mt-0.5 h-4 w-4 shrink-0 text-er-brand-soft-fg"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5 leading-relaxed">
                 <p>
-                  <strong>Verified Distance:</strong> 10 pts/km (max 50 pts / 5.0 km per day). Manual edits do not add points.
+                  <strong className="text-er-primary">Verified Distance:</strong>{' '}
+                  10 pts/km (max 50 pts / 5.0 km per day). Manual edits do not add points.
                 </p>
                 <p>
-                  <strong>Daily Streak:</strong> +5 pts once per day for a 2.0+ km verified run. Optional 1 weekly Rest Day Freeze is available on Profile.
+                  <strong className="text-er-primary">Daily Streak:</strong>{' '}
+                  +5 pts once per day for a 2.0+ km verified run. Optional 1 weekly Rest Day Freeze is available on Profile.
                 </p>
                 {showRewardedAdsInfo && (
                   <p>
-                    <strong>Rewarded Ads:</strong> Up to 3 optional ads/day on Profile (+3 pts each, max +9 pts/day).
+                    <strong className="text-er-primary">Rewarded Ads:</strong>{' '}
+                    Up to 3 optional ads/day on Profile (+3 pts each, max +9 pts/day).
                   </p>
                 )}
                 <p>
-                  <strong>Weekly 9-Tier Cycle:</strong> Evaluates every Sunday (Mon–Sun). Hit the promotion threshold to advance 1 tier, or stay above the floor to hold rank.
+                  <strong className="text-er-primary">Weekly 9-Tier Cycle:</strong>{' '}
+                  Evaluates every Sunday (Mon–Sun). Hit the promotion threshold to advance 1 tier, or stay above the floor to hold rank.
                 </p>
               </div>
             </div>
-          </div>
+          </>
         )}
-      </section>
+      </Card>
 
-      {/* 9-Tier Rank Progression Ladder */}
-      <section
-        aria-label="9-tier weekly rank ladder"
-        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
-      >
-        <div className="border-b border-slate-100 pb-3.5 dark:border-slate-800">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Rank Progression Ladder
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Step up 1 tier at week&apos;s end when you reach the promotion target, or stay above the floor to hold your tier.
-          </p>
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {DIVISION_GROUPS.map((group) => (
-            <div key={group.division} className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <RankIcon tier={`${group.division} 1` as RankTier} className="h-4 w-4" />
-                <span className={group.headingColor}>{group.division}</span>
-              </div>
-
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/60">
-                {group.tiers.map((item) => {
-                  const isCurrent = item.tier === gamification.rankTier;
-
-                  return (
-                    <div
-                      key={item.tier}
-                      className={`px-3.5 py-2.5 transition-colors first:rounded-t-xl last:rounded-b-xl ${
-                        isCurrent ? 'bg-emerald-50/90 dark:bg-emerald-950/40' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-semibold ${
-                            isCurrent
-                              ? 'text-emerald-800 dark:text-emerald-300'
-                              : 'text-slate-900 dark:text-white'
-                          }`}
-                        >
-                          {item.tier}
-                          {isCurrent && (
-                            <span className="ml-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                              · Current
-                            </span>
-                          )}
-                        </span>
-                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                          {item.promoteThreshold !== null
-                            ? `Promote: ${item.promoteThreshold}+`
-                            : `Hold: ${item.retainFloor}+`}
-                        </span>
-                      </div>
-
-                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.promoteThreshold === null
-                          ? 'Top division tier'
-                          : item.retainFloor === 0
-                          ? 'Starting tier · No demotion'
-                          : `Keep tier: ${item.retainFloor}+ pts`}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Leaderboard Unlock Progress OR Unlocked Standings */}
-      <section
-        aria-label="Leaderboard"
-        className="rounded-2xl border border-[#DCE7E2] bg-white p-5 shadow-2xs sm:p-6 dark:border-[#1A352C] dark:bg-[#0D1E19]"
-      >
+      {/* B. Weekly Leaderboard / Overall Standings (prioritized above full ladder on mobile) */}
+      <Card as="section" aria-label="Leaderboard" padding="md" className="sm:p-6">
         {!gamification.leaderboardUnlocked ? (
           <div className="space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                <Lock className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Leaderboard Locked
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Unlock weekly &amp; overall standings with either milestone:
-                </p>
-              </div>
-            </div>
+            <SectionHeader
+              title="Leaderboard Locked"
+              description="Unlock weekly & overall standings by reaching either milestone:"
+              icon={<Lock className="h-5 w-5 text-er-muted" />}
+            />
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
+              <div className="space-y-1.5 rounded-er-md border border-er-border bg-er-surface-alt p-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-er-primary">
                     3-Day Streak (2.0+ km/day)
                   </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  <span className="font-mono font-bold tabular-nums text-er-secondary">
                     {unlockStreakVal} / {LEADERBOARD_UNLOCK_STREAK_DAYS}
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-2 w-full overflow-hidden rounded-full bg-er-border"
+                  role="progressbar"
+                  aria-label="Leaderboard unlock streak progress"
+                  aria-valuenow={unlockStreakPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div
                     className="h-full rounded-full bg-amber-500 transition-all dark:bg-amber-400"
                     style={{ width: `${unlockStreakPct}%` }}
@@ -519,18 +542,25 @@ export function RanksScreen({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
+              <div className="space-y-1.5 rounded-er-md border border-er-border bg-er-surface-alt p-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-er-primary">
                     Total Points
                   </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  <span className="font-mono font-bold tabular-nums text-er-secondary">
                     {unlockPointsVal} / {LEADERBOARD_UNLOCK_POINTS}
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-2 w-full overflow-hidden rounded-full bg-er-border"
+                  role="progressbar"
+                  aria-label="Leaderboard unlock points progress"
+                  aria-valuenow={unlockPointsPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div
-                    className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+                    className="h-full rounded-full bg-er-brand transition-all"
                     style={{ width: `${unlockPointsPct}%` }}
                   />
                 </div>
@@ -539,84 +569,108 @@ export function RanksScreen({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Trophy className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            {/* Leaderboard Header & Controls */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <Trophy
+                  className="mt-0.5 h-5 w-5 shrink-0 text-er-brand-soft-fg"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <h2 className="er-section-title">
                     {activeFilter === 'overall'
                       ? 'Overall Standings'
                       : 'Weekly Leaderboard'}
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="er-caption mt-0.5">
                     {activeFilter === 'overall'
                       ? 'All-time verified points & cumulative distance'
                       : boardSource === 'cloud'
-                      ? `Live standings · ${weekLabel}`
-                      : `Local standings · ${weekLabel}${user ? '' : ' · Sign in on Profile for live rankings'}`}
+                        ? `Live cloud standings · ${weekLabel}`
+                        : isOffline
+                          ? `Offline · Local standings (${weekLabel})`
+                          : `Local standings · ${weekLabel}${user ? '' : ' · Sign in on Profile for live rankings'}`}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Filter Pills: This Week (default) | Overall */}
-                <div
-                  className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
-                  role="tablist"
-                  aria-label="Leaderboard filter"
-                >
-                  {(
-                    [
-                      { id: 'week', label: 'This Week' },
-                      { id: 'overall', label: 'Overall' },
-                    ] as Array<{ id: LeaderboardFilter; label: string }>
-                  ).map((tab) => {
-                    const selected = activeFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        onClick={() => setActiveFilter(tab.id)}
-                        className={`min-h-[32px] rounded-full px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          selected
-                            ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <SegmentedControl<LeaderboardFilter>
+                  ariaLabel="Leaderboard filter"
+                  size="sm"
+                  value={activeFilter}
+                  onChange={setActiveFilter}
+                  options={[
+                    { value: 'week', label: 'This Week' },
+                    { value: 'overall', label: 'Overall' },
+                  ]}
+                />
 
                 {user && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => void loadLeaderboard()}
                     disabled={isLoadingBoard}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${isLoadingBoard ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
                     />
                     <span>Refresh</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
 
-            {/* Highlighted User Standing Strip */}
+            {/* Loading / Error / Offline notices */}
+            {isLoadingBoard && (
+              <div className="rounded-er-md border border-er-border bg-er-surface-alt px-3 py-1">
+                <LoadingState compact label="Updating live standings..." />
+              </div>
+            )}
+
+            {boardError && !isLoadingBoard && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-er-md border border-er-warning-border bg-er-warning-bg px-3.5 py-2.5 text-xs text-er-warning-fg"
+                role="alert"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{boardError}</span>
+                </span>
+                {user && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void loadLeaderboard()}
+                    className="border-er-warning-border bg-er-surface text-er-warning-fg"
+                  >
+                    Retry
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {!user && !isOffline && (
+              <div className="flex items-center gap-2 rounded-er-md border border-er-border bg-er-surface-alt px-3.5 py-2 text-xs text-er-secondary">
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-er-muted" aria-hidden="true" />
+                <span>
+                  Viewing local standings. Sign in on the Profile tab to compare live cloud rankings.
+                </span>
+              </div>
+            )}
+
+            {/* Highlighted Current User Standing Strip */}
             {selfEntry && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-3.5 py-2.5 text-xs dark:border-emerald-500/30 dark:bg-emerald-950/35">
-                <div className="flex items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
-                  <span className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-er-md border border-er-brand-border bg-er-brand-soft px-3.5 py-2.5 text-xs">
+                <div className="flex min-w-0 items-center gap-2 font-semibold text-er-brand-soft-fg">
+                  <span className="font-mono text-sm font-bold tabular-nums whitespace-nowrap">
                     #{selfIndex + 1}
                   </span>
-                  <span>Your Position ({selfEntry.displayName})</span>
+                  <span className="truncate">{selfEntry.displayName}</span>
                 </div>
-                <div className="flex items-center gap-3 font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                <div className="flex shrink-0 items-center gap-2.5 font-mono font-bold tabular-nums text-er-primary whitespace-nowrap">
                   <span>
                     {(activeFilter === 'overall'
                       ? selfEntry.totalDistanceKm ?? 0
@@ -624,8 +678,8 @@ export function RanksScreen({
                     ).toFixed(1)}{' '}
                     km
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-emerald-700 dark:text-emerald-400">
+                  <span aria-hidden="true" className="text-er-border-strong">·</span>
+                  <span className="text-er-brand-soft-fg">
                     {activeFilter === 'overall'
                       ? `${selfEntry.totalPoints} pts`
                       : `${selfEntry.weeklyPoints} pts`}
@@ -634,75 +688,262 @@ export function RanksScreen({
               </div>
             )}
 
-            <div className="overflow-x-auto" data-no-swipe="true">
-              <table className="w-full text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <th className="py-2 pr-3">#</th>
-                    <th className="py-2 pr-3">Runner</th>
-                    <th className="py-2 pr-3">Tier</th>
-                    <th className="py-2 pr-3 text-right">Streak</th>
-                    <th className="py-2 pr-3 text-right">
-                      {activeFilter === 'overall' ? 'Total km' : 'Week km'}
-                    </th>
-                    <th className="py-2 text-right">
-                      {activeFilter === 'overall' ? 'Total Pts' : 'Weekly Pts'}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {/* Responsive Leaderboard List (zero horizontal scroll on 320px–430px) */}
+            {displayedEntries.length === 0 ? (
+              <EmptyState
+                icon={<Trophy className="h-5 w-5" />}
+                title="No standings available"
+                description="Complete a verified run to appear on the leaderboard."
+              />
+            ) : (
+              <div className="overflow-hidden rounded-er-md border border-er-border bg-er-surface">
+                {/* Desktop column header */}
+                <div
+                  className="hidden items-center gap-3 border-b border-er-divider bg-er-surface-alt px-4 py-2 text-[11px] font-semibold text-er-muted md:grid md:grid-cols-[2.75rem_minmax(0,1fr)_7.5rem_4rem_5rem_5rem]"
+                  aria-hidden="true"
+                >
+                  <span className="text-center">#</span>
+                  <span>Runner</span>
+                  <span>Tier</span>
+                  <span className="text-right">Streak</span>
+                  <span className="text-right">
+                    {activeFilter === 'overall' ? 'Total km' : 'Week km'}
+                  </span>
+                  <span className="text-right">
+                    {activeFilter === 'overall' ? 'Total Pts' : 'Week Pts'}
+                  </span>
+                </div>
+
+                <div className="divide-y divide-er-divider">
                   {displayedEntries.map((entry, idx) => {
+                    const rankPos = idx + 1;
                     const distKm =
                       activeFilter === 'overall'
-                        ? entry.totalDistanceKm ?? Number((entry.totalPoints / 11).toFixed(1))
-                        : entry.weeklyDistanceKm ?? Number((entry.weeklyPoints / 11).toFixed(1));
+                        ? entry.totalDistanceKm ??
+                          Number((entry.totalPoints / 11).toFixed(1))
+                        : entry.weeklyDistanceKm ??
+                          Number((entry.weeklyPoints / 11).toFixed(1));
                     const ptsVal =
-                      activeFilter === 'overall' ? entry.totalPoints : entry.weeklyPoints;
+                      activeFilter === 'overall'
+                        ? entry.totalPoints
+                        : entry.weeklyPoints;
 
                     return (
-                      <tr
+                      <div
                         key={entry.uid}
-                        className={
+                        className={`px-3 py-3 transition-colors sm:px-4 ${
                           entry.isSelf
-                            ? 'bg-emerald-50/80 font-semibold text-slate-900 dark:bg-emerald-950/40 dark:text-white'
-                            : 'text-slate-700 dark:text-slate-300'
-                        }
+                            ? 'bg-er-brand-soft/75'
+                            : 'hover:bg-er-surface-alt/60'
+                        }`}
                       >
-                        <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <span className="truncate">{entry.displayName}</span>
-                        </td>
-                        <td className="py-2.5 pr-3">
+                        {/* Mobile stacked layout (< md) */}
+                        <div className="flex items-center gap-2.5 md:hidden">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-er-sm border font-mono text-xs font-bold tabular-nums ${getPositionBadgeClass(
+                              rankPos
+                            )}`}
+                          >
+                            {rankPos}
+                          </span>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`truncate text-sm ${
+                                  entry.isSelf
+                                    ? 'font-bold text-er-primary'
+                                    : 'font-semibold text-er-primary'
+                                }`}
+                              >
+                                {entry.displayName}
+                              </span>
+                              {entry.isSelf && (
+                                <InfoChip tone="brand" className="px-1.5 py-0 text-[10px]">
+                                  You
+                                </InfoChip>
+                              )}
+                            </div>
+
+                            <div className="er-caption mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span
+                                className={`inline-flex items-center gap-1 font-semibold ${getRankTextColor(
+                                  entry.rankTier
+                                )}`}
+                              >
+                                <RankIcon tier={entry.rankTier} className="h-3 w-3" />
+                                <span>{entry.rankTier}</span>
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                {distKm.toFixed(1)} km
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                {entry.currentStreak}d
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <div className="font-mono text-sm font-bold tabular-nums text-er-primary whitespace-nowrap">
+                              {ptsVal}
+                            </div>
+                            <div className="er-caption">pts</div>
+                          </div>
+                        </div>
+
+                        {/* Tablet & Desktop grid layout (md+) */}
+                        <div className="hidden items-center gap-3 md:grid md:grid-cols-[2.75rem_minmax(0,1fr)_7.5rem_4rem_5rem_5rem]">
+                          <div className="flex justify-center">
+                            <span
+                              className={`flex h-7 w-7 items-center justify-center rounded-er-sm border font-mono text-xs font-bold tabular-nums ${getPositionBadgeClass(
+                                rankPos
+                              )}`}
+                            >
+                              {rankPos}
+                            </span>
+                          </div>
+
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`truncate text-sm ${
+                                entry.isSelf
+                                  ? 'font-bold text-er-primary'
+                                  : 'font-medium text-er-primary'
+                              }`}
+                            >
+                              {entry.displayName}
+                            </span>
+                            {entry.isSelf && (
+                              <InfoChip tone="brand" className="px-1.5 py-0 text-[10px]">
+                                You
+                              </InfoChip>
+                            )}
+                          </div>
+
                           <span
                             className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${getRankTextColor(
                               entry.rankTier
                             )}`}
                           >
-                            <RankIcon tier={entry.rankTier} className="h-3.5 w-3.5" />
+                            <RankIcon tier={entry.rankTier} className="h-3.5 w-3.5 shrink-0" />
                             <span>{entry.rankTier}</span>
                           </span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                          {entry.currentStreak}d
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                          {distKm.toFixed(1)}
-                        </td>
-                        <td className="py-2.5 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                          {ptsVal}
-                        </td>
-                      </tr>
+
+                          <span className="text-right font-mono text-xs tabular-nums text-er-secondary">
+                            {entry.currentStreak}d
+                          </span>
+
+                          <span className="text-right font-mono text-xs tabular-nums text-er-secondary">
+                            {distKm.toFixed(1)}
+                          </span>
+
+                          <span className="text-right font-mono text-sm font-bold tabular-nums text-er-primary">
+                            {ptsVal}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
-      </section>
+      </Card>
+
+      {/* C. 9-Tier Rank Progression Ladder (Bronze, Gold, Platinum) */}
+      <Card
+        as="section"
+        aria-label="9-tier weekly rank ladder"
+        padding="md"
+        className="sm:p-6"
+      >
+        <SectionHeader
+          title="Rank Progression Ladder"
+          description="Step up 1 tier at week's end when you reach the promotion target, or stay above the floor to hold your tier."
+          className="mb-4"
+        />
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {DIVISION_GROUPS.map((group) => (
+            <div key={group.division} className="min-w-0 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <RankIcon tier={`${group.division} 1` as RankTier} className="h-4 w-4" />
+                <span className={group.headingColor}>{group.division} Division</span>
+              </div>
+
+              <div className="divide-y divide-er-divider overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt">
+                {group.tiers.map((item) => {
+                  const tierIdx = RANK_TIERS.findIndex((t) => t.tier === item.tier);
+                  const isCurrent = item.tier === gamification.rankTier;
+                  const isUnlocked =
+                    currentTierIndex >= 0 && tierIdx < currentTierIndex;
+
+                  return (
+                    <div
+                      key={item.tier}
+                      className={`px-3.5 py-2.5 transition-colors ${
+                        isCurrent
+                          ? 'bg-er-brand-soft'
+                          : isUnlocked
+                            ? 'bg-er-surface'
+                            : 'bg-er-surface-alt opacity-85'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`text-sm font-semibold whitespace-nowrap ${
+                              isCurrent
+                                ? 'text-er-brand-soft-fg'
+                                : isUnlocked
+                                  ? 'text-er-primary'
+                                  : 'text-er-secondary'
+                            }`}
+                          >
+                            {item.tier}
+                          </span>
+                          {isCurrent ? (
+                            <StatusBadge tone="brand">Current</StatusBadge>
+                          ) : isUnlocked ? (
+                            <StatusBadge
+                              tone="success"
+                              icon={<Check className="h-3 w-3" />}
+                            >
+                              Unlocked
+                            </StatusBadge>
+                          ) : (
+                            <Lock
+                              className="h-3 w-3 shrink-0 text-er-disabled"
+                              aria-label="Locked tier"
+                            />
+                          )}
+                        </div>
+
+                        <span className="font-mono text-xs font-bold tabular-nums text-er-primary whitespace-nowrap">
+                          {item.promoteThreshold !== null
+                            ? `${item.promoteThreshold}+ pts`
+                            : `${item.retainFloor}+ pts`}
+                        </span>
+                      </div>
+
+                      <div className="er-caption mt-0.5">
+                        {item.promoteThreshold === null
+                          ? `Top tier · Hold at ${item.retainFloor}+ pts`
+                          : item.retainFloor === 0
+                            ? 'Starting tier · No demotion'
+                            : `Promote at ${item.promoteThreshold}+ · Hold at ${item.retainFloor}+ pts`}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }
-

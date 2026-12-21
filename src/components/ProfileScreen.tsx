@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  Award,
   Check,
+  ChevronRight,
+  Crown,
   FileText,
   Flame,
+  Medal,
   PlayCircle,
   ShieldCheck,
+  User as UserIcon,
 } from 'lucide-react';
 import {
   GamificationState,
+  RankTier,
   RunnerGender,
   RunnerProfile,
 } from '../types/run';
@@ -25,6 +31,18 @@ import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
+import {
+  BadgeTone,
+  Button,
+  Card,
+  Divider,
+  InfoChip,
+  Input,
+  SectionHeader,
+  SegmentedControl,
+  StatusBadge,
+  ToggleButton,
+} from './ui';
 
 interface ProfileScreenProps {
   profile: RunnerProfile;
@@ -58,6 +76,29 @@ const GENDER_OPTIONS: Array<{ value: RunnerGender; label: string }> = [
   { value: 'male', label: 'Male' },
   { value: 'other', label: 'Other' },
 ];
+
+function getTierIcon(tier: RankTier) {
+  if (tier.startsWith('Platinum')) {
+    return <Crown className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />;
+  }
+  if (tier.startsWith('Gold')) {
+    return <Award className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />;
+  }
+  return <Medal className="h-3.5 w-3.5 text-amber-700 dark:text-amber-500" />;
+}
+
+function getInitials(displayName: string | null, email: string | null): string {
+  const source = (displayName || email || '').trim();
+  if (!source) return '';
+  if (source.includes('@')) {
+    return source.charAt(0).toUpperCase();
+  }
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+  }
+  return parts[0].slice(0, 2).toUpperCase();
+}
 
 export function ProfileScreen({
   profile,
@@ -101,42 +142,90 @@ export function ProfileScreen({
   );
   const [gender, setGender] = useState<RunnerGender>(profile.gender);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [showPrivacyTerms, setShowPrivacyTerms] = useState(false);
   const [isRewardModalOpen, setIsRewardModalOpen] = useState(false);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
+  const savedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [user?.photoURL]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const parsedWeightRaw = parseFloat(weightInput);
+  const weightInvalid =
+    weightInput.trim() === '' ||
+    Number.isNaN(parsedWeightRaw) ||
+    parsedWeightRaw < 20 ||
+    parsedWeightRaw > 350;
+
+  const parsedAgeRaw = ageInput.trim() ? parseInt(ageInput, 10) : null;
+  const ageInvalid =
+    ageInput.trim() !== '' &&
+    (parsedAgeRaw === null ||
+      Number.isNaN(parsedAgeRaw) ||
+      parsedAgeRaw < 10 ||
+      parsedAgeRaw > 120);
+
+  const parsedHeightCmRaw = parseFloat(heightCmInput);
+  const parsedFeetRaw = parseInt(feetInput, 10);
+  const parsedInchesRaw = parseInt(inchesInput, 10);
+
+  const heightInvalid =
+    heightUnit === 'cm'
+      ? heightCmInput.trim() === '' ||
+        Number.isNaN(parsedHeightCmRaw) ||
+        parsedHeightCmRaw < 80 ||
+        parsedHeightCmRaw > 260
+      : Number.isNaN(parsedFeetRaw) ||
+        parsedFeetRaw < 2 ||
+        parsedFeetRaw > 8 ||
+        Number.isNaN(parsedInchesRaw) ||
+        parsedInchesRaw < 0 ||
+        parsedInchesRaw > 11;
 
   const liveWeight = Math.min(
     350,
-    Math.max(20, parseFloat(weightInput) || profile.weightKg)
+    Math.max(20, Number.isFinite(parsedWeightRaw) ? parsedWeightRaw : profile.weightKg)
   );
   const liveHeightCm =
     heightUnit === 'cm'
-      ? Math.min(260, Math.max(80, parseFloat(heightCmInput) || profile.heightCm))
+      ? Math.min(
+          260,
+          Math.max(80, Number.isFinite(parsedHeightCmRaw) ? parsedHeightCmRaw : profile.heightCm)
+        )
       : feetInchesToCm(
-          parseInt(feetInput, 10) || 5,
-          parseInt(inchesInput, 10) || 0
+          Number.isFinite(parsedFeetRaw) ? parsedFeetRaw : 5,
+          Number.isFinite(parsedInchesRaw) ? parsedInchesRaw : 0
         );
 
   const bmi = calculateBMI(liveWeight, liveHeightCm);
-
   const bmiMarkerPct = Math.min(
     96,
     Math.max(4, ((bmi.value - 15) / 20) * 100)
   );
 
-  const bmiStatusColor =
+  const bmiBadgeTone: BadgeTone =
     bmi.category === 'Normal'
-      ? 'text-emerald-700 dark:text-emerald-400'
+      ? 'success'
       : bmi.category === 'Underweight'
-      ? 'text-sky-600 dark:text-sky-400'
-      : bmi.category === 'Overweight'
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-rose-600 dark:text-rose-400';
+        ? 'info'
+        : bmi.category === 'Overweight'
+          ? 'warning'
+          : 'error';
 
-  const parsedAge = ageInput.trim() ? parseInt(ageInput, 10) : null;
   const previewProfile: RunnerProfile = {
     age:
-      parsedAge !== null && !Number.isNaN(parsedAge)
-        ? Math.min(120, Math.max(10, parsedAge))
+      parsedAgeRaw !== null && !Number.isNaN(parsedAgeRaw)
+        ? Math.min(120, Math.max(10, parsedAgeRaw))
         : null,
     weightKg: liveWeight,
     heightCm: liveHeightCm,
@@ -154,27 +243,114 @@ export function ProfileScreen({
       setHeightCmInput(String(liveHeightCm));
     }
     setHeightUnit(nextUnit);
+    setFormError(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (weightInvalid) {
+      setFormError('Enter a weight between 20 and 350 kg.');
+      return;
+    }
+    if (ageInvalid) {
+      setFormError('Age must be between 10 and 120, or left blank.');
+      return;
+    }
+    if (heightInvalid) {
+      setFormError(
+        heightUnit === 'cm'
+          ? 'Enter a height between 80 and 260 cm.'
+          : 'Enter a height between 2–8 ft and 0–11 in.'
+      );
+      return;
+    }
+
+    setFormError(null);
     onSaveProfile(previewProfile);
     setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2400);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSavedNotice(false);
+    }, 2400);
   };
 
+  const displayName = user
+    ? user.displayName || user.email || 'Signed-In Runner'
+    : 'Guest Runner';
+  const showEmailSub = Boolean(
+    user?.email && user.displayName && user.displayName !== user.email
+  );
+  const initials = user ? getInitials(user.displayName, user.email) : '';
+  const showAvatarImg = Boolean(user?.photoURL && !avatarLoadFailed);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
+      {/* Page Title */}
       <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-          Runner Profile
-        </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Used for live BMI and calorie estimates.
+        <h1 className="er-screen-title">Profile</h1>
+        <p className="mt-1 text-sm text-er-muted">
+          Account, body metrics, personal bests, and preferences.
         </p>
       </div>
 
-      {/* Compact Cloud Sync status */}
+      {/* 1. Profile Header Card */}
+      <Card as="section" aria-label="Runner profile summary" padding="md" className="sm:p-6">
+        <div className="flex flex-wrap items-center gap-4">
+          {showAvatarImg ? (
+            <img
+              src={user?.photoURL || ''}
+              alt={displayName}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarLoadFailed(true)}
+              className="h-16 w-16 shrink-0 rounded-full border border-er-brand-border object-cover sm:h-[72px] sm:w-[72px]"
+            />
+          ) : (
+            <div
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-er-brand-border bg-er-brand-soft font-display text-2xl font-bold text-er-brand-soft-fg sm:h-[72px] sm:w-[72px]"
+              aria-hidden="true"
+            >
+              {initials ? initials : <UserIcon className="h-7 w-7" />}
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate font-display text-2xl leading-tight font-bold text-er-primary sm:text-3xl">
+                {displayName}
+              </h2>
+              <StatusBadge tone={user ? 'success' : 'neutral'}>
+                {user ? 'Signed In' : 'Guest Mode'}
+              </StatusBadge>
+            </div>
+
+            {showEmailSub && (
+              <p className="truncate text-xs text-er-muted">{user?.email}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-er-secondary">
+              <InfoChip tone="neutral" icon={getTierIcon(gamification.rankTier)}>
+                {gamification.rankTier}
+              </InfoChip>
+              <span aria-hidden="true" className="text-er-border-strong">·</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {gamification.totalPoints} pts
+              </span>
+              <span aria-hidden="true" className="text-er-border-strong">·</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {gamification.currentStreak}d streak
+              </span>
+              <span aria-hidden="true" className="text-er-border-strong">·</span>
+              <span className="font-mono tabular-nums text-er-muted">
+                {liveWeight} kg · {liveHeightCm} cm
+              </span>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* 2. Account & Cloud Sync */}
       <CloudSyncStrip
         authReady={authReady}
         user={user}
@@ -190,193 +366,220 @@ export function ProfileScreen({
         onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7 dark:border-[#1A352C] dark:bg-[#0D1E19]"
+      {/* 3. Personal Information & Live BMI / Calorie Card */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        <Card
+          as="div"
+          padding="md"
+          className="min-w-0 sm:p-6 lg:col-span-7"
         >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="profile-weight"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Weight (kg)
-              </label>
-              <input
+          <form onSubmit={handleSubmit} noValidate className="space-y-5">
+            <SectionHeader
+              title="Personal Information"
+              description="Used for live BMI and calorie burn estimates."
+            />
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
                 id="profile-weight"
+                label="Weight"
                 type="number"
                 inputMode="decimal"
                 step="0.1"
                 min={20}
                 max={350}
+                suffix="kg"
+                tabular
                 value={weightInput}
-                onChange={(e) => setWeightInput(e.target.value)}
-                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-base font-semibold tabular-nums text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
+                error={weightInvalid ? '20–350 kg' : null}
+                onChange={(e) => {
+                  setWeightInput(e.target.value);
+                  setFormError(null);
+                  setSavedNotice(false);
+                }}
               />
-            </div>
 
-            <div>
-              <label
-                htmlFor="profile-age"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Age (optional)
-              </label>
-              <input
+              <Input
                 id="profile-age"
+                label="Age (optional)"
                 type="number"
                 inputMode="numeric"
                 min={10}
                 max={120}
                 placeholder="e.g. 28"
+                tabular
                 value={ageInput}
-                onChange={(e) => setAgeInput(e.target.value)}
-                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-base font-semibold tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
+                error={ageInvalid ? '10–120 years' : null}
+                onChange={(e) => {
+                  setAgeInput(e.target.value);
+                  setFormError(null);
+                  setSavedNotice(false);
+                }}
               />
             </div>
-          </div>
 
-          {/* Height with cm / ft-in toggle */}
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Height</span>
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-800 dark:bg-slate-950">
-                <button
-                  type="button"
-                  onClick={() => handleUnitSwitch('cm')}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    heightUnit === 'cm'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  cm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleUnitSwitch('ft')}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    heightUnit === 'ft'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  ft / in
-                </button>
+            {/* Height with cm / ft-in toggle */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-er-secondary">
+                  Height
+                </span>
+                <SegmentedControl<'cm' | 'ft'>
+                  ariaLabel="Height unit"
+                  size="sm"
+                  value={heightUnit}
+                  onChange={handleUnitSwitch}
+                  options={[
+                    { value: 'cm', label: 'cm' },
+                    { value: 'ft', label: 'ft / in' },
+                  ]}
+                />
               </div>
-            </div>
 
-            {heightUnit === 'cm' ? (
-              <input
-                type="number"
-                inputMode="numeric"
-                min={80}
-                max={260}
-                value={heightCmInput}
-                onChange={(e) => setHeightCmInput(e.target.value)}
-                aria-label="Height in centimeters"
-                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-base font-semibold tabular-nums text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
-              />
-            ) : (
-              <div className="mt-1.5 grid grid-cols-2 gap-3">
-                <div className="relative">
-                  <input
+              {heightUnit === 'cm' ? (
+                <Input
+                  id="profile-height-cm"
+                  aria-label="Height in centimeters"
+                  type="number"
+                  inputMode="numeric"
+                  min={80}
+                  max={260}
+                  suffix="cm"
+                  tabular
+                  value={heightCmInput}
+                  error={heightInvalid ? '80–260 cm' : null}
+                  onChange={(e) => {
+                    setHeightCmInput(e.target.value);
+                    setFormError(null);
+                    setSavedNotice(false);
+                  }}
+                />
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    id="profile-height-ft"
+                    aria-label="Height feet"
                     type="number"
                     inputMode="numeric"
                     min={2}
                     max={8}
+                    suffix="ft"
+                    tabular
                     value={feetInput}
-                    onChange={(e) => setFeetInput(e.target.value)}
-                    aria-label="Height feet"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-10 font-mono text-base font-semibold tabular-nums text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
+                    onChange={(e) => {
+                      setFeetInput(e.target.value);
+                      setFormError(null);
+                      setSavedNotice(false);
+                    }}
                   />
-                  <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-xs text-slate-500 dark:text-slate-400">
-                    ft
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
+                  <Input
+                    id="profile-height-in"
+                    aria-label="Height inches"
                     type="number"
                     inputMode="numeric"
                     min={0}
                     max={11}
+                    suffix="in"
+                    tabular
                     value={inchesInput}
-                    onChange={(e) => setInchesInput(e.target.value)}
-                    aria-label="Height inches"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-10 font-mono text-base font-semibold tabular-nums text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
+                    error={heightInvalid ? '2–8 ft, 0–11 in' : null}
+                    onChange={(e) => {
+                      setInchesInput(e.target.value);
+                      setFormError(null);
+                      setSavedNotice(false);
+                    }}
                   />
-                  <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-xs text-slate-500 dark:text-slate-400">
-                    in
-                  </span>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* Optional Gender */}
-          <div>
-            <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              Gender (optional)
-            </span>
-            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {GENDER_OPTIONS.map((opt) => {
-                const selected = gender === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setGender(opt.value)}
-                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      selected
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+              )}
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button
-              type="submit"
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-            >
-              {savedNotice && <Check className="h-4 w-4" />}
-              <span>{savedNotice ? 'Profile Saved' : 'Save Profile'}</span>
-            </button>
+            {/* Optional Gender */}
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-er-secondary">
+                Gender (optional)
+              </span>
+              <div
+                className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                role="radiogroup"
+                aria-label="Gender"
+              >
+                {GENDER_OPTIONS.map((opt) => {
+                  const selected = gender === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        setGender(opt.value);
+                        setSavedNotice(false);
+                      }}
+                      className={`min-h-[44px] rounded-er-md border px-2.5 py-2 text-center text-xs leading-tight font-semibold transition-colors ${
+                        selected
+                          ? 'border-er-brand bg-er-brand-soft text-er-brand-soft-fg'
+                          : 'border-er-border bg-er-surface-alt text-er-secondary hover:border-er-border-strong hover:text-er-primary'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={onOpenDemo}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <PlayCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Quick Guide</span>
-            </button>
-          </div>
-        </form>
+            {formError && (
+              <p
+                className="rounded-er-sm border border-er-error-border bg-er-error-bg px-3 py-2 text-xs font-medium text-er-error-fg"
+                role="alert"
+              >
+                {formError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                className="w-full sm:w-auto"
+              >
+                {savedNotice && <Check className="h-4 w-4" aria-hidden="true" />}
+                <span>{savedNotice ? 'Profile Saved' : 'Save Profile'}</span>
+              </Button>
+
+              {savedNotice && (
+                <span className="text-xs font-semibold text-er-success-fg" role="status">
+                  Updated for calorie &amp; BMI estimates.
+                </span>
+              )}
+            </div>
+          </form>
+        </Card>
 
         {/* Live BMI & Calorie Estimate Card */}
-        <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5 dark:border-[#1A352C] dark:bg-[#0D1E19]">
+        <Card
+          as="section"
+          aria-label="Live body metrics"
+          padding="md"
+          className="space-y-4 sm:p-6 lg:col-span-5"
+        >
+          <SectionHeader
+            title="Body Metrics"
+            description="Live preview from your profile values."
+          />
+
           <div>
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Body Mass Index (BMI)
-            </div>
-            <div className="mt-2 flex items-baseline justify-between gap-3">
-              <span className="font-display text-5xl font-bold tabular-nums text-slate-900 dark:text-white">
+            <div className="er-label text-er-muted">Body Mass Index (BMI)</div>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-display text-5xl leading-none font-bold tabular-nums text-er-primary">
                 {bmi.value.toFixed(1)}
               </span>
-              <span className={`text-sm font-semibold ${bmiStatusColor}`}>
-                {bmi.category}
-              </span>
+              <StatusBadge tone={bmiBadgeTone}>{bmi.category}</StatusBadge>
             </div>
 
             <div className="mt-4 space-y-2">
-              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-er-surface-muted">
                 <div className="flex h-full w-full">
                   <div className="h-full w-[17.5%] bg-sky-400" />
                   <div className="h-full w-[32.5%] bg-emerald-500" />
@@ -384,12 +587,12 @@ export function ProfileScreen({
                   <div className="h-full w-[25%] bg-rose-400" />
                 </div>
                 <span
-                  className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-900 ring-2 ring-white dark:bg-white dark:ring-slate-900"
+                  className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-er-primary ring-2 ring-er-surface"
                   style={{ left: `${bmiMarkerPct}%` }}
                   aria-hidden="true"
                 />
               </div>
-              <div className="flex justify-between text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+              <div className="er-caption flex justify-between tabular-nums">
                 <span>&lt;18.5</span>
                 <span>18.5–24.9</span>
                 <span>25–29.9</span>
@@ -398,72 +601,69 @@ export function ProfileScreen({
             </div>
           </div>
 
-          <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              5 km Burn Estimate
-            </div>
-            <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+          <Divider />
+
+          <div>
+            <div className="er-label text-er-muted">5 km Burn Estimate</div>
+            <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-er-brand-soft-fg">
               ~{sample5kCalories} kcal
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="er-caption mt-1">
               Based on {liveWeight} kg and {liveHeightCm} cm.
             </p>
           </div>
-        </div>
+        </Card>
       </div>
 
-      {/* Personal Bests */}
+      {/* 4. Performance & Personal Bests (shared component reused unmodified) */}
       <PersonalBestsSection summary={personalBests} />
 
-      {/* Streak Protection Card */}
-      <section
+      {/* 5. Streak Protection Settings */}
+      <Card
+        as="section"
         aria-label="Streak protection"
-        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 dark:border-[#1A352C] dark:bg-[#0D1E19]"
+        padding="md"
+        className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
-            <Flame className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-er-md border border-er-warning-border bg-er-warning-bg text-er-warning-fg">
+            <Flame className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-white">
-                Streak Protection · 1 Rest Day / Week
+              <h2 className="er-section-title text-sm sm:text-base">
+                Streak Protection
               </h2>
-              <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400">
+              <InfoChip tone="warning" tabular>
                 {gamification.currentStreak}d active
-              </span>
+              </InfoChip>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="er-caption text-xs leading-relaxed">
               {streakFreezeEnabled
                 ? streakFreezeUsedThisWeek
-                  ? `Used this week${streakFreezeRestDayKey ? ` (${streakFreezeRestDayKey})` : ''} — next reset Monday.`
+                  ? `Used this week${streakFreezeRestDayKey ? ` (${streakFreezeRestDayKey})` : ''} — resets Monday.`
                   : 'Armed: preserves your 2.0+ km daily streak across 1 missed rest day per week without adding bonus points.'
-                : 'Enable to automatically protect your streak across 1 rest day per Monday–Sunday week.'}
+                : 'Protect your daily streak across 1 rest day per Monday–Sunday week.'}
             </p>
             {gamification.currentStreak > 0 && !gamification.todayQualifiedStreak && (
-              <p className="pt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+              <p className="text-xs font-medium text-er-warning-fg">
                 Today&apos;s streak is still open — run 2.0+ km today to extend it.
               </p>
             )}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleStreakFreeze}
-          aria-pressed={streakFreezeEnabled}
-          className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-600 ${
-            streakFreezeEnabled
-              ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300'
-              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
-          }`}
+        <ToggleButton
+          pressed={streakFreezeEnabled}
+          onToggle={onToggleStreakFreeze}
+          icon={<ShieldCheck className="h-4 w-4" />}
+          className="min-h-[44px] w-full sm:w-auto"
         >
-          <ShieldCheck className="h-4 w-4" />
-          <span>{streakFreezeEnabled ? 'Freeze On' : 'Enable Freeze'}</span>
-        </button>
-      </section>
+          {streakFreezeEnabled ? 'Freeze On' : 'Enable Freeze'}
+        </ToggleButton>
+      </Card>
 
-      {/* Optional Non-Intrusive Rewarded Ads (Renders only when enabled) */}
+      {/* Optional Non-Intrusive Rewarded Ads (renders only when enabled) */}
       <RewardedAdCard
         todayAdsWatched={gamification.todayAdsWatched}
         todayAdPoints={gamification.todayAdPoints}
@@ -471,20 +671,58 @@ export function ProfileScreen({
         onModalOpenChange={setIsRewardModalOpen}
       />
 
+      {/* 6. App Guide, Legal & Help */}
+      <Card as="section" aria-label="App guide and legal information" padding="none" className="overflow-hidden">
+        <div className="divide-y divide-er-divider">
+          <button
+            type="button"
+            onClick={onOpenDemo}
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-er-surface-alt sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-er-md bg-er-brand-soft text-er-brand-soft-fg">
+                <PlayCircle className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-er-primary">
+                  Quick Guide
+                </div>
+                <div className="er-caption truncate">
+                  Replay the ExactRun walkthrough
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-er-muted" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPrivacyTerms(true)}
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-er-surface-alt sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-er-md bg-er-surface-muted text-er-secondary">
+                <FileText className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-er-primary">
+                  Privacy Policy &amp; Terms
+                </div>
+                <div className="er-caption truncate">
+                  Data ownership, GPS privacy, and terms of use
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-er-muted" aria-hidden="true" />
+          </button>
+        </div>
+      </Card>
+
       {/* Centered 300x250 Banner Ad */}
       <AdsterraBanner300x250 enabled={isActiveTab && !isRewardModalOpen} />
 
-      {/* Profile Footer: Legal & Store Compliance Links */}
-      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-        <span>ExactRun · Precision GPS Run Tracker</span>
-        <button
-          type="button"
-          onClick={() => setShowPrivacyTerms(true)}
-          className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-slate-700 underline decoration-slate-300 underline-offset-4 transition-colors hover:text-emerald-700 hover:decoration-emerald-600 dark:text-slate-300 dark:decoration-slate-700 dark:hover:text-emerald-400 dark:hover:decoration-emerald-400"
-        >
-          <FileText className="h-3.5 w-3.5" />
-          <span>Privacy Policy &amp; Terms</span>
-        </button>
+      <footer className="border-t border-er-divider pt-4 text-center text-xs text-er-muted sm:text-left">
+        ExactRun · Precision GPS Run Tracker
       </footer>
 
       {showPrivacyTerms && (
