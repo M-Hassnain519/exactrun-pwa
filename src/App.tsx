@@ -53,6 +53,7 @@ import {
   deleteCloudRun,
   fetchCloudProfile,
   GoogleSignInError,
+  normalizeSyncErrorSummary,
   resolveStartupAuthState,
   restoreAdClaimsFromCloud,
   restoreRunsFromCloud,
@@ -103,6 +104,18 @@ import {
   loadActiveRunSession,
   saveActiveRunSession,
 } from './utils/activeSession';
+import {
+  getNextSecondTickDelayMs,
+  sanitizeAltitude,
+  shouldPersistRoutineSnapshot,
+  shouldRestartWatchdog,
+  shouldRunGpsWatch,
+  shouldStopWatchOnBackground,
+  SNAPSHOT_ROUTINE_THROTTLE_MS,
+  STARTUP_FALLBACK_DELAY_MS,
+  WATCHDOG_BACKOFF_STEPS_MS,
+  WATCHDOG_STALE_MS,
+} from './utils/gpsLifecycle';
 import {
   computeAggregateStats,
   deleteRunRecord,
@@ -339,10 +352,14 @@ export default function App() {
   const paceCoachRef = useRef(new PaceCoachController());
   const wakeLockRef = useRef(createWakeLockController());
   const watchIdRef = useRef<number | null>(null);
+  const startupFallbackTimerRef = useRef<number | null>(null);
   const lastGpsEventMsRef = useRef(0);
   const lastWatchRestartMsRef = useRef(0);
+  const watchdogBackoffStepRef = useRef(0);
   const lastForegroundSyncMsRef = useRef(0);
   const lastDraftSaveMsRef = useRef(0);
+  const hasDirtySnapshotRef = useRef(false);
+  const countdownActiveRef = useRef(false);
   const isFinishingRunRef = useRef(false);
   const sessionIdRef = useRef<string>(
     restoredSession?.sessionId ??
@@ -353,6 +370,7 @@ export default function App() {
     lng: number;
     accuracy: number;
     timestamp: number;
+    altitude?: number | null;
   } | null>(restoredSession?.lastKnownPosition ?? null);
 
   const runStartIsoRef = useRef<string>(
@@ -465,6 +483,10 @@ export default function App() {
   useEffect(() => {
     isPausedRef.current = isPaused;
   }, [isPaused]);
+
+  useEffect(() => {
+    countdownActiveRef.current = countdownSession !== null;
+  }, [countdownSession]);
 
   useEffect(() => {
     isAutoPausedRef.current = isAutoPaused;
@@ -618,6 +640,17 @@ export default function App() {
         pendingCloudSyncRef.current = true;
         return;
       }
+      if (!auth.currentUser || auth.currentUser.uid !== activeUser.uid) {
+        pendingCloudSyncRef.current = false;
+        setAuthError('Please sign in again to sync your runs to the cloud.');
+        if (isManualRetry) {
+          showSyncNotice({
+            tone: 'error',
+            message: 'Sign-in session is not ready. Please sign in again.',
+          });
+        }
+        return;
+      }
 
       syncInFlightRef.current = true;
       setIsSyncing(true);
@@ -667,6 +700,9 @@ export default function App() {
         const runsSnapshotBeforeQueue = loadRunHistory();
 
         for (const op of queuedOps) {
+          if (auth.currentUser?.uid !== activeUser.uid || userRef.current?.uid !== activeUser.uid) {
+            break;
+          }
           // Skip quarantined records on background auto-sync; manual Retry Sync retries them explicitly.
           if (!isManualRetry && op.quarantined) {
             failedRunIds.add(op.runId);
@@ -708,12 +744,22 @@ export default function App() {
             } else if (op.type === 'upsertRun') {
               const target = runsSnapshotBeforeQueue.find((r) => r.id === op.runId);
               if (target) {
+                console.info('[ExactRun Sync] Replaying queued upsertRun', {
+                  opId: op.id,
+                  runId: op.runId,
+                  attempts: op.attempts ?? 0,
+                  quarantined: Boolean(op.quarantined),
+                  isManualRetry,
+                  uidMatch: auth.currentUser?.uid === activeUser.uid,
+                });
                 await runWithFreshTokenRetry(
                   activeUser,
                   () => syncSingleRunToCloud(activeUser.uid, target),
                   { alreadyRefreshed: isManualRetry }
                 );
                 syncedRunIds.add(op.runId);
+              } else {
+                console.warn('[ExactRun Sync] Orphan upsertRun queue op removed (run missing locally):', op.runId);
               }
               removeSyncOp(op.id);
               syncedOpsCount += 1;
@@ -721,7 +767,7 @@ export default function App() {
           } catch (opErr) {
             const classified = classifySyncError(opErr);
             console.error(
-              `[ExactRun Sync] Queue op failed | op=${op.type} | runId=${op.runId} | path=${classified.path ?? 'n/a'} | code=${classified.code}`,
+              `[ExactRun Sync] Queue op failed | op=${op.type} | fsOp=${classified.operationType ?? 'n/a'} | runId=${op.runId} | path=${classified.path ?? 'n/a'} | code=${classified.code} | uidMatch=${auth.currentUser?.uid === activeUser.uid} | attempts=${(op.attempts ?? 0) + 1}`,
               classified.detail
             );
             recordSyncOpFailure(op.id, {
@@ -740,10 +786,15 @@ export default function App() {
           }
         }
 
+        if (auth.currentUser?.uid !== activeUser.uid || userRef.current?.uid !== activeUser.uid) {
+          return;
+        }
+
         const localCurrent = loadRunHistory();
         const localAds = loadRewardedAdClaims();
 
         // 2. Restore remote runs & ad claims, then back up any missing local runs
+        //    (excluding runs that already failed in queue replay to prevent duplicate failing writes).
         const { mergedRuns } = await runWithFreshTokenRetry(
           activeUser,
           () => restoreRunsFromCloud(activeUser.uid, localCurrent),
@@ -755,9 +806,10 @@ export default function App() {
           { alreadyRefreshed: isManualRetry }
         );
 
+        const eligibleForBackup = mergedRuns.filter((r) => !failedRunIds.has(r.id));
         const backupResult = await runWithFreshTokenRetry(
           activeUser,
-          () => backupRunsToCloud(activeUser.uid, mergedRuns),
+          () => backupRunsToCloud(activeUser.uid, eligibleForBackup),
           { alreadyRefreshed: isManualRetry }
         );
         for (const item of backupResult.failed) {
@@ -880,7 +932,11 @@ export default function App() {
               : null);
           const failCount = Math.max(failedDetails.length, finalPending);
           if (firstError) {
-            const msg = `${failCount} failed (${firstError.code}): ${firstError.summary}`;
+            const summary = normalizeSyncErrorSummary(
+              firstError.code,
+              firstError.summary || firstError.detail
+            );
+            const msg = `${failCount} failed (${firstError.code}): ${summary}`;
             setAuthError(msg);
             if (isManualRetry) {
               showSyncNotice({ tone: 'error', message: msg });
@@ -1052,13 +1108,25 @@ export default function App() {
     }
   }, [pendingSyncCount, isSyncing]);
 
-  const persistCurrentRunSnapshot = useCallback(() => {
+  const persistCurrentRunSnapshot = useCallback((forceImmediate = false) => {
     if (screenRef.current !== 'live') return;
-    lastDraftSaveMsRef.current = Date.now();
-    saveActiveRunSession({
+    const nowMs = Date.now();
+    if (
+      !forceImmediate &&
+      !shouldPersistRoutineSnapshot(
+        nowMs,
+        lastDraftSaveMsRef.current,
+        hasDirtySnapshotRef.current,
+        SNAPSHOT_ROUTINE_THROTTLE_MS
+      )
+    ) {
+      return;
+    }
+    const pos = currentPositionRef.current;
+    const saved = saveActiveRunSession({
       version: 1,
       sessionId: sessionIdRef.current,
-      savedAtMs: lastDraftSaveMsRef.current,
+      savedAtMs: nowMs,
       runStartIso: runStartIsoRef.current,
       runStartMs: runStartMsRef.current,
       targetKm: targetKmRef.current,
@@ -1081,9 +1149,20 @@ export default function App() {
       lastHalfKmSplitElapsedSec: lastHalfKmSplitElapsedSecRef.current,
       splits500m: splits500mRef.current,
       routeElevations: routeElevationsRef.current,
-      lastKnownPosition: currentPositionRef.current,
+      lastKnownPosition: pos
+        ? {
+            lat: pos.lat,
+            lng: pos.lng,
+            accuracy: pos.accuracy,
+            timestamp: pos.timestamp,
+          }
+        : null,
       processor: processorRef.current.exportSnapshot(),
     });
+    if (saved) {
+      lastDraftSaveMsRef.current = nowMs;
+      hasDirtySnapshotRef.current = false;
+    }
   }, []);
 
   const evaluateGoalAndIntervals = useCallback(
@@ -1107,7 +1186,7 @@ export default function App() {
           kind: 'goal',
           spokenText: `Target distance ${goal.targetDistanceKm.toFixed(1)} kilometers reached.`,
         });
-        persistCurrentRunSnapshot();
+        persistCurrentRunSnapshot(true);
         return;
       }
 
@@ -1126,7 +1205,7 @@ export default function App() {
           kind: 'goal',
           spokenText: 'Time goal complete. Great run!',
         });
-        persistCurrentRunSnapshot();
+        persistCurrentRunSnapshot(true);
         return;
       }
 
@@ -1153,7 +1232,7 @@ export default function App() {
               kind: 'goal',
               spokenText: 'Intervals complete. Great workout!',
             });
-            persistCurrentRunSnapshot();
+            persistCurrentRunSnapshot(true);
           } else {
             const nextState: IntervalLiveState = {
               ...st,
@@ -1170,7 +1249,7 @@ export default function App() {
               kind: 'work_done',
               spokenText: `Interval ${st.round} complete. Rest ${restSec} seconds.`,
             });
-            persistCurrentRunSnapshot();
+            persistCurrentRunSnapshot(true);
           }
         } else if (
           st.phase === 'rest' &&
@@ -1193,7 +1272,7 @@ export default function App() {
             kind: 'rest_done',
             spokenText: `Rest complete. Start interval ${nextRound} of ${st.totalRounds}.`,
           });
-          persistCurrentRunSnapshot();
+          persistCurrentRunSnapshot(true);
         }
       }
     },
@@ -1257,6 +1336,11 @@ export default function App() {
 
   const handleIncomingReading = useCallback(
     (reading: GpsReading) => {
+      // Ignore late/in-flight callbacks while GPS tracking should be stopped
+      if (!shouldRunGpsWatch(screenRef.current, isPausedRef.current)) {
+        return;
+      }
+
       const nowMs = Date.now();
       // Reject clearly invalid coordinates/accuracy before mutating signal indicators or map marker
       if (
@@ -1278,6 +1362,13 @@ export default function App() {
         return;
       }
 
+      // Fresh valid GPS fix received: cancel startup fallback and reset watchdog backoff
+      if (startupFallbackTimerRef.current !== null) {
+        window.clearTimeout(startupFallbackTimerRef.current);
+        startupFallbackTimerRef.current = null;
+      }
+      watchdogBackoffStepRef.current = 0;
+
       lastGpsEventMsRef.current = nowMs;
       isGpsStaleRef.current = false;
       setIsGpsStale(false);
@@ -1286,13 +1377,17 @@ export default function App() {
       setSignalQuality(quality);
       setAccuracyMeters(reading.accuracy);
       setGpsError(null);
+      const safeAlt = sanitizeAltitude(reading.altitude);
       const nextPosition = {
         lat: reading.lat,
         lng: reading.lng,
         accuracy: reading.accuracy,
         timestamp: reading.timestamp,
       };
-      currentPositionRef.current = nextPosition;
+      currentPositionRef.current = {
+        ...nextPosition,
+        altitude: safeAlt,
+      };
       setCurrentPosition(nextPosition);
 
       if (screenRef.current !== 'live' || isPausedRef.current) {
@@ -1356,6 +1451,8 @@ export default function App() {
             lastReadingDistanceMetersRef.current = processorRef.current.getDistanceMeters();
             lastReadingElapsedSecRef.current = getCurrentElapsedSec();
             void wakeLockRef.current.acquire().then((locked) => setWakeLockActive(locked));
+            hasDirtySnapshotRef.current = true;
+            persistCurrentRunSnapshot(true);
           } else {
             autoPauseCandidateRef.current = null;
             return;
@@ -1382,14 +1479,12 @@ export default function App() {
         if (result.deltaMeters >= 2.0 || processorRef.current.getRoute().length <= 1) {
           lastMovementAtMsRef.current = nowMs;
         }
-        const safeEle =
-          typeof reading.altitude === 'number' && Number.isFinite(reading.altitude)
-            ? reading.altitude
-            : null;
-        routeElevationsRef.current.push(safeEle);
+        routeElevationsRef.current.push(sanitizeAltitude(reading.altitude));
       }
 
       if (result.accepted) {
+        hasDirtySnapshotRef.current = true;
+        let crossedSplitMilestone = false;
         const updatedRoute = processorRef.current
           .getRoute()
           .map((pt) => [pt.lat, pt.lng] as [number, number]);
@@ -1418,6 +1513,7 @@ export default function App() {
         // Check for completed 500m (0.50 km) splits (supports multi-split batch catch-up)
         const completedHalfKm = Math.floor(newDistMeters / 500);
         if (completedHalfKm > lastRecordedHalfKmRef.current) {
+          crossedSplitMilestone = true;
           let latestHalfSplit: SplitRecord | null = null;
           while (lastRecordedHalfKmRef.current < completedHalfKm) {
             const nextHalfIdx = lastRecordedHalfKmRef.current + 1;
@@ -1466,6 +1562,7 @@ export default function App() {
         // Check for completed 1.00 km splits
         const completedKm = Math.floor(newDistMeters / 1000);
         if (completedKm > lastRecordedKmRef.current) {
+          crossedSplitMilestone = true;
           let latestCompletedSplit: SplitRecord | null = null;
 
           while (lastRecordedKmRef.current < completedKm) {
@@ -1516,12 +1613,10 @@ export default function App() {
         lastReadingElapsedSecRef.current = nowElapsedSec;
         evaluateGoalAndIntervals(newDistMeters, nowElapsedSec);
         evaluatePaceCoaching(result.currentPaceSecPerKm, nowElapsedSec, nowMs);
-        persistCurrentRunSnapshot();
+        // Immediate save on first anchor point and 500m/1km split milestones; throttle routine points
+        persistCurrentRunSnapshot(crossedSplitMilestone || updatedRoute.length === 1);
       } else {
         evaluatePaceCoaching(result.currentPaceSecPerKm, getCurrentElapsedSec(), nowMs);
-        if (nowMs - lastDraftSaveMsRef.current >= 3000) {
-          persistCurrentRunSnapshot();
-        }
       }
     },
     [
@@ -1533,6 +1628,21 @@ export default function App() {
     ]
   );
 
+  const stopGpsWatch = useCallback(() => {
+    if (startupFallbackTimerRef.current !== null) {
+      window.clearTimeout(startupFallbackTimerRef.current);
+      startupFallbackTimerRef.current = null;
+    }
+    if (
+      watchIdRef.current !== null &&
+      typeof navigator !== 'undefined' &&
+      'geolocation' in navigator
+    ) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
+
   const startGpsWatch = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setSignalQuality('unavailable');
@@ -1540,10 +1650,7 @@ export default function App() {
       return;
     }
 
-    if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
+    stopGpsWatch();
 
     lastWatchRestartMsRef.current = Date.now();
     setSignalQuality((prev) => (prev === 'denied' ? 'acquiring' : prev));
@@ -1556,11 +1663,12 @@ export default function App() {
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
           timestamp: pos.timestamp || Date.now(),
-          altitude: pos.coords.altitude,
+          altitude: sanitizeAltitude(pos.coords.altitude),
         });
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
+          stopGpsWatch();
           setSignalQuality('denied');
           setGpsError(
             'Location permission denied. Enable location access to track GPS distance.'
@@ -1581,7 +1689,42 @@ export default function App() {
         timeout: 8000,
       }
     );
-  }, [handleIncomingReading]);
+
+    // Fallback single getCurrentPosition only if watchPosition stays silent during initial lock
+    const watchStartedAtMs = lastWatchRestartMsRef.current;
+    startupFallbackTimerRef.current = window.setTimeout(() => {
+      startupFallbackTimerRef.current = null;
+      if (!shouldRunGpsWatch(screenRef.current, isPausedRef.current)) return;
+      if (lastGpsEventMsRef.current >= watchStartedAtMs) return;
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          handleIncomingReading({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            timestamp: pos.timestamp || Date.now(),
+            altitude: sanitizeAltitude(pos.coords.altitude),
+          });
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            stopGpsWatch();
+            setSignalQuality('denied');
+            setGpsError(
+              'Location permission blocked. Allow location access for ExactRun and tap Enable GPS.'
+            );
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 10000,
+        }
+      );
+    }, STARTUP_FALLBACK_DELAY_MS);
+  }, [handleIncomingReading, stopGpsWatch]);
 
   const requestInitialOrRetryGps = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
@@ -1589,81 +1732,116 @@ export default function App() {
       setGpsError('Geolocation is not supported by this browser.');
       return;
     }
-
-    setSignalQuality((prev) => (prev === 'denied' ? 'acquiring' : prev));
-    setGpsError(null);
-
-    // Trigger immediate upfront high-accuracy geolocation permission & fix request
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        handleIncomingReading({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          timestamp: pos.timestamp || Date.now(),
-        });
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setSignalQuality('denied');
-          setGpsError(
-            'Location permission blocked. Allow location access for ExactRun and tap Enable GPS.'
-          );
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 10000,
-      }
-    );
-
-    startGpsWatch();
-  }, [handleIncomingReading, startGpsWatch]);
-
-  const refreshGpsOnForeground = useCallback(() => {
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
-
-    const now = Date.now();
-    if (now - lastForegroundSyncMsRef.current < 1000) return;
-    lastForegroundSyncMsRef.current = now;
-
-    // Request an immediate fresh high-accuracy fix after wake-up
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        handleIncomingReading({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          timestamp: pos.timestamp || Date.now(),
-        });
-      },
-      () => {
-        // Non-fatal: active watchPosition handles ongoing retries
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 8000,
-      }
-    );
-
-    // If watchPosition stalled for > 4 seconds while backgrounded or locked, restart it cleanly
-    // with a 12s cooldown so indoor/tunnel loss never churns hardware watchers excessively.
-    if (
-      now - lastGpsEventMsRef.current > 4000 &&
-      now - lastWatchRestartMsRef.current > 12_000
-    ) {
-      if (screenRef.current === 'live' && !isPausedRef.current && lastGpsEventMsRef.current > 0) {
-        setIsGpsStale(true);
-      }
-      startGpsWatch();
+    if (!shouldRunGpsWatch(screenRef.current, isPausedRef.current)) {
+      return;
     }
-  }, [handleIncomingReading, startGpsWatch]);
+    watchdogBackoffStepRef.current = 0;
+    startGpsWatch();
+  }, [startGpsWatch]);
+
+  const refreshGpsOnForeground = useCallback(
+    (reason: 'foreground' | 'watchdog' = 'foreground') => {
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
+      if (!shouldRunGpsWatch(screenRef.current, isPausedRef.current)) return;
+      if (
+        signalQualityRef.current === 'denied' ||
+        signalQualityRef.current === 'unavailable'
+      ) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastForegroundSyncMsRef.current < 1000) return;
+      lastForegroundSyncMsRef.current = now;
+
+      // If watcher was unexpectedly stopped while it should be active, start it cleanly
+      if (watchIdRef.current === null) {
+        watchdogBackoffStepRef.current = 0;
+        startGpsWatch();
+        return;
+      }
+
+      const isSilent =
+        lastGpsEventMsRef.current === 0 ||
+        now - lastGpsEventMsRef.current > (reason === 'watchdog' ? WATCHDOG_STALE_MS : 4_000);
+
+      // Keep healthy active watchPosition instances untouched
+      if (!isSilent) {
+        return;
+      }
+
+      const shouldRestart = shouldRestartWatchdog(
+        lastGpsEventMsRef.current,
+        lastWatchRestartMsRef.current,
+        now,
+        watchdogBackoffStepRef.current,
+        reason === 'watchdog' ? WATCHDOG_STALE_MS : 4_000
+      );
+
+      if (reason === 'watchdog' && !shouldRestart) {
+        return;
+      }
+
+      // Request an immediate fresh high-accuracy fix after wake-up or backoff-gated stall recovery
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          handleIncomingReading({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            timestamp: pos.timestamp || Date.now(),
+            altitude: sanitizeAltitude(pos.coords.altitude),
+          });
+        },
+        () => {
+          // Non-fatal: active watchPosition handles ongoing retries
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 8000,
+        }
+      );
+
+      // Restart stalled watchPosition with progressive backoff (15s -> 30s -> 60s)
+      if (shouldRestart) {
+        watchdogBackoffStepRef.current = Math.min(
+          WATCHDOG_BACKOFF_STEPS_MS.length - 1,
+          watchdogBackoffStepRef.current + 1
+        );
+        if (
+          screenRef.current === 'live' &&
+          !isPausedRef.current &&
+          lastGpsEventMsRef.current > 0
+        ) {
+          setIsGpsStale(true);
+        }
+        startGpsWatch();
+      }
+    },
+    [handleIncomingReading, startGpsWatch]
+  );
+
+  // Lifecycle-gated GPS watcher: active on Calibration and live unpaused runs (including auto-pause);
+  // stopped on History, Rank, Profile, Summary, and manual pause.
+  useEffect(() => {
+    if (shouldRunGpsWatch(screen, isPaused)) {
+      if (
+        watchIdRef.current === null &&
+        signalQualityRef.current !== 'denied' &&
+        signalQualityRef.current !== 'unavailable'
+      ) {
+        watchdogBackoffStepRef.current = 0;
+        startGpsWatch();
+      }
+    } else {
+      watchdogBackoffStepRef.current = 0;
+      stopGpsWatch();
+    }
+  }, [screen, isPaused, startGpsWatch, stopGpsWatch]);
 
   // Upfront permissions & audio/speech readiness on app launch
   useEffect(() => {
-    requestInitialOrRetryGps();
     primeSpeechVoices();
 
     let permissionStatus: PermissionStatus | null = null;
@@ -1676,6 +1854,7 @@ export default function App() {
           if (cancelled) return;
           permissionStatus = status;
           if (status.state === 'denied') {
+            stopGpsWatch();
             setSignalQuality('denied');
             setGpsError(
               'Location permission blocked. Allow location access for ExactRun and tap Enable GPS.'
@@ -1683,8 +1862,11 @@ export default function App() {
           }
           status.onchange = () => {
             if (status.state === 'granted') {
-              requestInitialOrRetryGps();
+              if (shouldRunGpsWatch(screenRef.current, isPausedRef.current)) {
+                requestInitialOrRetryGps();
+              }
             } else if (status.state === 'denied') {
+              stopGpsWatch();
               setSignalQuality('denied');
               setGpsError(
                 'Location permission blocked. Allow location access for ExactRun and tap Enable GPS.'
@@ -1717,27 +1899,32 @@ export default function App() {
       window.removeEventListener('pointerdown', handleFirstInteraction);
       window.removeEventListener('keydown', handleFirstInteraction);
       window.removeEventListener('touchstart', handleFirstInteraction);
-      if (watchIdRef.current !== null && 'geolocation' in navigator) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
+      stopGpsWatch();
       void wakeLockRef.current.release();
       if (splitBannerTimerRef.current !== null) {
         window.clearTimeout(splitBannerTimerRef.current);
       }
     };
-  }, [requestInitialOrRetryGps]);
+  }, [requestInitialOrRetryGps, stopGpsWatch]);
 
-  // Wall-clock elapsed timer, Auto-Pause 10s idle detector, GPS stall watchdog & periodic snapshot
+  // Second-aligned wall-clock elapsed timer (~1 Hz, zero drift), Auto-Pause 10s idle detector,
+  // backoff-gated GPS stall watchdog & throttled dirty-only snapshot flush
   useEffect(() => {
     if (screen !== 'live') {
       setIsGpsStale(false);
       return;
     }
-    const timer = window.setInterval(() => {
+
+    let disposed = false;
+    let uiTickTimeoutId: number | null = null;
+
+    const runUiTick = () => {
+      if (disposed) return;
       const nowMs = Date.now();
       const activeMovingSec = getCurrentElapsedSec();
+      const totalElapsedMs = Math.max(0, nowMs - runStartMsRef.current);
       setElapsedSec(activeMovingSec);
-      setTotalElapsedSec(Math.max(0, (nowMs - runStartMsRef.current) / 1000));
+      setTotalElapsedSec(totalElapsedMs / 1000);
 
       if (!isPausedRef.current && !isAutoPausedRef.current) {
         evaluateGoalAndIntervals(
@@ -1779,12 +1966,31 @@ export default function App() {
         setIsAutoPaused(true);
         paceCoachRef.current.clearPendingCandidate();
         setElapsedSec(getCurrentElapsedSec());
-        persistCurrentRunSnapshot();
+        hasDirtySnapshotRef.current = true;
+        persistCurrentRunSnapshot(true);
       }
-    }, 250);
+
+      const alignRefMs =
+        !isPausedRef.current && !isAutoPausedRef.current
+          ? activeMovingSec * 1000
+          : totalElapsedMs;
+      const nextDelayMs = getNextSecondTickDelayMs(alignRefMs);
+      uiTickTimeoutId = window.setTimeout(runUiTick, nextDelayMs);
+    };
+
+    const initialAlignMs =
+      !isPausedRef.current && !isAutoPausedRef.current
+        ? getCurrentElapsedSec() * 1000
+        : Math.max(0, Date.now() - runStartMsRef.current);
+    uiTickTimeoutId = window.setTimeout(
+      runUiTick,
+      getNextSecondTickDelayMs(initialAlignMs)
+    );
+
     const snapshotTimer = window.setInterval(() => {
-      persistCurrentRunSnapshot();
-    }, 3000);
+      persistCurrentRunSnapshot(false);
+    }, SNAPSHOT_ROUTINE_THROTTLE_MS);
+
     const gpsWatchdogTimer = window.setInterval(() => {
       if (isPausedRef.current) {
         isGpsStaleRef.current = false;
@@ -1795,20 +2001,24 @@ export default function App() {
       const referenceMs =
         lastGpsEventMsRef.current > 0 ? lastGpsEventMsRef.current : runStartMsRef.current;
       const sinceLastGpsMs = nowMs - referenceMs;
-      if (sinceLastGpsMs > 9_000) {
+      if (sinceLastGpsMs > WATCHDOG_STALE_MS) {
         isGpsStaleRef.current = true;
         setIsGpsStale(true);
         setLiveCurrentPaceSecPerKm(null);
         paceCoachRef.current.clearPendingCandidate();
-        refreshGpsOnForeground();
+        refreshGpsOnForeground('watchdog');
       } else {
         const currentPace = processorRef.current.getCurrentPaceSecPerKm(nowMs);
         setLiveCurrentPaceSecPerKm(currentPace);
         evaluatePaceCoaching(currentPace, getCurrentElapsedSec(), nowMs);
       }
     }, 4000);
+
     return () => {
-      window.clearInterval(timer);
+      disposed = true;
+      if (uiTickTimeoutId !== null) {
+        window.clearTimeout(uiTickTimeoutId);
+      }
       window.clearInterval(snapshotTimer);
       window.clearInterval(gpsWatchdogTimer);
     };
@@ -1833,18 +2043,23 @@ export default function App() {
           });
         }
       }
-      refreshGpsOnForeground();
+      if (shouldRunGpsWatch(screenRef.current, isPausedRef.current)) {
+        refreshGpsOnForeground('foreground');
+      }
     };
 
     const handleDraftSaveOnly = () => {
       if (screenRef.current === 'live') {
-        persistCurrentRunSnapshot();
+        persistCurrentRunSnapshot(true);
       }
     };
 
     const handleBackgroundPause = () => {
       if (screenRef.current === 'live') {
-        persistCurrentRunSnapshot();
+        persistCurrentRunSnapshot(true);
+      }
+      if (shouldStopWatchOnBackground(screenRef.current, countdownActiveRef.current)) {
+        stopGpsWatch();
       }
       void wakeLockRef.current.release();
       setWakeLockActive(false);
@@ -1877,7 +2092,7 @@ export default function App() {
       window.removeEventListener('pageshow', handleForegroundRestore);
       window.removeEventListener('focus', handleForegroundRestore);
     };
-  }, [getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground]);
+  }, [getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground, stopGpsWatch]);
 
   const startRunActive = useCallback(async () => {
     unlockAudio();
@@ -1911,6 +2126,8 @@ export default function App() {
     isAutoPausedRef.current = false;
     isGpsStaleRef.current = false;
     setIsGpsStale(false);
+    watchdogBackoffStepRef.current = 0;
+    hasDirtySnapshotRef.current = false;
     goalTargetCompletedRef.current = false;
     paceCoachRef.current.reset();
 
@@ -1958,7 +2175,9 @@ export default function App() {
         currentPosition.timestamp
       );
       if (seedRes.accepted) {
-        routeElevationsRef.current.push(null);
+        routeElevationsRef.current.push(
+          sanitizeAltitude(currentPositionRef.current?.altitude)
+        );
         setRoute(
           processorRef.current
             .getRoute()
@@ -1969,7 +2188,7 @@ export default function App() {
 
     setScreen('live');
     screenRef.current = 'live';
-    persistCurrentRunSnapshot();
+    persistCurrentRunSnapshot(true);
 
     const locked = await wakeLockRef.current.acquire();
     setWakeLockActive(locked);
@@ -2030,10 +2249,12 @@ export default function App() {
       isPausedRef.current = false;
       setIsAutoPaused(false);
       isAutoPausedRef.current = false;
+      watchdogBackoffStepRef.current = 0;
       paceCoachRef.current.clearPendingCandidate();
       setLiveCurrentPaceSecPerKm(null);
-      persistCurrentRunSnapshot();
-      refreshGpsOnForeground();
+      hasDirtySnapshotRef.current = true;
+      persistCurrentRunSnapshot(true);
+      startGpsWatch();
       void wakeLockRef.current.acquire().then((locked) => {
         setWakeLockActive(locked);
       });
@@ -2048,16 +2269,19 @@ export default function App() {
       autoPauseCandidateRef.current = null;
       setIsAutoPaused(false);
       isAutoPausedRef.current = false;
+      watchdogBackoffStepRef.current = 0;
       paceCoachRef.current.clearPendingCandidate();
       setLiveCurrentPaceSecPerKm(null);
       setElapsedSec(getCurrentElapsedSec());
       setIsPaused(true);
       isPausedRef.current = true;
-      persistCurrentRunSnapshot();
+      hasDirtySnapshotRef.current = true;
+      persistCurrentRunSnapshot(true);
+      stopGpsWatch();
       void wakeLockRef.current.release();
       setWakeLockActive(false);
     }
-  }, [getCurrentElapsedSec, persistCurrentRunSnapshot, refreshGpsOnForeground]);
+  }, [getCurrentElapsedSec, persistCurrentRunSnapshot, startGpsWatch, stopGpsWatch]);
 
   const handleFinishRun = useCallback(async () => {
     // Guard against double-tap Finish creating duplicate runs
@@ -2200,6 +2424,7 @@ export default function App() {
 
     // Save completed run BEFORE clearing active session draft so a crash never loses the run
     const updatedRuns = saveRunRecord(record);
+    hasDirtySnapshotRef.current = false;
     clearActiveRunSession();
     setRuns(updatedRuns);
     const { state: nextGamification } = reconcileGamificationFromRuns(updatedRuns);
@@ -2210,7 +2435,8 @@ export default function App() {
     setScreen('summary');
 
     // Auto-backup newly completed run & verified points/rank when signed in (with offline retry queue)
-    if (activeUser) {
+    if (activeUser && auth.currentUser?.uid === activeUser.uid) {
+      const uid = activeUser.uid;
       const opId = `upsert_${runId}_${Date.now()}`;
       enqueueSyncOp({
         id: opId,
@@ -2218,26 +2444,16 @@ export default function App() {
         runId,
         createdAtMs: Date.now(),
       });
-      setPendingSyncCount(loadPendingSyncOps().length);
+      refreshSyncQueueCounts(updatedRuns);
 
-      void Promise.all([
-        retryTransient(() => syncSingleRunToCloud(activeUser.uid, record)),
-        retryTransient(() =>
-          syncGamificationToCloud(
-            activeUser.uid,
-            activeUser.displayName,
-            nextGamification
-          )
-        ),
-      ])
+      void runWithFreshTokenRetry(activeUser, () => syncSingleRunToCloud(uid, record))
         .then(() => {
           removeSyncOp(opId);
           const syncedList = updateRunsSyncStatus([runId], 'synced');
           setRuns(syncedList);
           const refreshed = syncedList.find((r) => r.id === runId);
           if (refreshed) setSelectedRun(refreshed);
-          const remaining = loadPendingSyncOps().length;
-          setPendingSyncCount(remaining);
+          const remaining = refreshSyncQueueCounts(syncedList);
           if (remaining === 0) {
             setAuthError((prev) =>
               prev &&
@@ -2248,10 +2464,22 @@ export default function App() {
                 : prev
             );
           }
+          // Sync gamification independently so a leaderboard/meta issue never marks a confirmed run as pending
+          void runWithFreshTokenRetry(activeUser, () =>
+            syncGamificationToCloud(uid, activeUser.displayName, nextGamification)
+          ).catch((gamErr) => {
+            console.warn(
+              '[ExactRun Sync] Post-run gamification sync failed:',
+              classifySyncError(gamErr).detail
+            );
+          });
         })
         .catch((err) => {
           const classified = classifySyncError(err);
-          console.error('[ExactRun Sync] Post-run backup failed:', classified.detail);
+          console.error(
+            `[ExactRun Sync] Post-run backup failed | runId=${runId} | path=${classified.path ?? 'n/a'} | code=${classified.code}`,
+            classified.detail
+          );
           recordSyncOpFailure(opId, {
             message: classified.detail,
             code: classified.code,
@@ -2259,7 +2487,7 @@ export default function App() {
             isRetryable: classified.isRetryable,
           });
           pendingCloudSyncRef.current = classified.isRetryable;
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(loadRunHistory());
           setAuthError(
             classified.isRetryable
               ? 'Run saved locally. Cloud backup will retry automatically when online.'
@@ -2267,7 +2495,7 @@ export default function App() {
           );
         });
     }
-  }, [targetKm]);
+  }, [refreshSyncQueueCounts, targetKm]);
 
   const handleDismissIntro = useCallback(() => {
     try {
@@ -2293,7 +2521,7 @@ export default function App() {
         syncStatus: activeUser ? 'pending' : 'local',
       });
     }
-    if (activeUser) {
+    if (activeUser && auth.currentUser?.uid === activeUser.uid) {
       const uid = activeUser.uid;
       const opId = `title_${id}_${Date.now()}`;
       enqueueSyncOp({
@@ -2303,9 +2531,9 @@ export default function App() {
         title,
         createdAtMs: Date.now(),
       });
-      setPendingSyncCount(loadPendingSyncOps().length);
+      refreshSyncQueueCounts(updated);
 
-      void retryTransient(() => updateCloudRunTitle(uid, id, title))
+      void runWithFreshTokenRetry(activeUser, () => updateCloudRunTitle(uid, id, title))
         .then(() => {
           removeSyncOp(opId);
           const syncedList = updateRunsSyncStatus([id], 'synced');
@@ -2313,7 +2541,7 @@ export default function App() {
           setSelectedRun((prev) =>
             prev && prev.id === id ? { ...prev, syncStatus: 'synced' } : prev
           );
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(syncedList);
         })
         .catch((err) => {
           const classified = classifySyncError(err);
@@ -2325,7 +2553,7 @@ export default function App() {
             isRetryable: classified.isRetryable,
           });
           pendingCloudSyncRef.current = classified.isRetryable;
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(loadRunHistory());
         });
     }
   };
@@ -2373,7 +2601,7 @@ export default function App() {
       });
     }
 
-    if (activeUser) {
+    if (activeUser && auth.currentUser?.uid === activeUser.uid) {
       const uid = activeUser.uid;
       const opId = `metrics_${id}_${Date.now()}`;
       enqueueSyncOp({
@@ -2385,9 +2613,9 @@ export default function App() {
         calories: nextCalories,
         createdAtMs: Date.now(),
       });
-      setPendingSyncCount(loadPendingSyncOps().length);
+      refreshSyncQueueCounts(updated);
 
-      void retryTransient(() =>
+      void runWithFreshTokenRetry(activeUser, () =>
         updateCloudRunMetrics(uid, id, {
           distanceKm: cleanDistanceKm,
           avgPaceSecPerKm: nextAvgPace,
@@ -2401,7 +2629,7 @@ export default function App() {
           setSelectedRun((prev) =>
             prev && prev.id === id ? { ...prev, syncStatus: 'synced' } : prev
           );
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(syncedList);
         })
         .catch((err) => {
           const classified = classifySyncError(err);
@@ -2413,7 +2641,7 @@ export default function App() {
             isRetryable: classified.isRetryable,
           });
           pendingCloudSyncRef.current = classified.isRetryable;
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(loadRunHistory());
         });
     }
   };
@@ -2427,7 +2655,7 @@ export default function App() {
       setSelectedRun(null);
       setScreen('history');
     }
-    if (userRef.current) {
+    if (userRef.current && auth.currentUser?.uid === userRef.current.uid) {
       const activeUser = userRef.current;
       const opId = `delete_${id}_${Date.now()}`;
       enqueueSyncOp({
@@ -2436,19 +2664,24 @@ export default function App() {
         runId: id,
         createdAtMs: Date.now(),
       });
-      setPendingSyncCount(loadPendingSyncOps().length);
+      refreshSyncQueueCounts(updated);
 
-      void Promise.all([
-        deleteCloudRun(activeUser.uid, id),
-        syncGamificationToCloud(
-          activeUser.uid,
-          activeUser.displayName,
-          nextGamification
-        ),
-      ])
+      void runWithFreshTokenRetry(activeUser, () => deleteCloudRun(activeUser.uid, id))
         .then(() => {
           removeSyncOp(opId);
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(loadRunHistory());
+          void runWithFreshTokenRetry(activeUser, () =>
+            syncGamificationToCloud(
+              activeUser.uid,
+              activeUser.displayName,
+              nextGamification
+            )
+          ).catch((gamErr) => {
+            console.warn(
+              '[ExactRun Sync] Post-delete gamification sync failed:',
+              classifySyncError(gamErr).detail
+            );
+          });
         })
         .catch((err) => {
           const classified = classifySyncError(err);
@@ -2460,7 +2693,7 @@ export default function App() {
             isRetryable: classified.isRetryable,
           });
           pendingCloudSyncRef.current = classified.isRetryable;
-          setPendingSyncCount(loadPendingSyncOps().length);
+          refreshSyncQueueCounts(loadRunHistory());
         });
     }
   };
@@ -2689,6 +2922,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     setAuthError(null);
+    userRef.current = null;
     pendingCloudSyncRef.current = false;
     lastAutoRestoredUidRef.current = null;
     try {

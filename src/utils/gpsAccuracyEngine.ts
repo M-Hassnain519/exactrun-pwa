@@ -565,6 +565,12 @@ export class AntiDriftProcessor {
     // Anti-spoof sanity check: reject non-finite, out-of-range, non-positive accuracy, or (0, 0) Null Island fixes
     if (!Number.isFinite(timestamp) || !isValidGpsCoordinate(rawLat, rawLng, accuracy)) {
       this.stats.rejectedAccuracy += 1;
+      const fallbackTs =
+        this.lastProcessedTimestamp > 0
+          ? this.lastProcessedTimestamp
+          : Number.isFinite(timestamp) && timestamp > 0 && timestamp <= Date.now() + 30_000
+          ? timestamp
+          : Date.now();
       return {
         accepted: false,
         rejectionReason: 'weak_signal',
@@ -572,7 +578,7 @@ export class AntiDriftProcessor {
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
         movingTimeSec: this.getMovingTimeSec(),
-        currentPaceSecPerKm: this.computeCurrentPace(Date.now()),
+        currentPaceSecPerKm: this.computeCurrentPace(fallbackTs),
         avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }
@@ -583,6 +589,8 @@ export class AntiDriftProcessor {
       timestamp <= this.lastProcessedTimestamp ||
       (this.lastAcceptedPoint && timestamp <= this.lastAcceptedPoint.timestamp)
     ) {
+      const fallbackTs =
+        this.lastProcessedTimestamp > 0 ? this.lastProcessedTimestamp : Date.now();
       return {
         accepted: false,
         rejectionReason: 'duplicate_timestamp',
@@ -590,7 +598,7 @@ export class AntiDriftProcessor {
         deltaMeters: 0,
         totalDistanceMeters: this.totalDistanceMeters,
         movingTimeSec: this.getMovingTimeSec(),
-        currentPaceSecPerKm: this.computeCurrentPace(Date.now()),
+        currentPaceSecPerKm: this.computeCurrentPace(fallbackTs),
         avgPaceSecPerKm: this.getDynamicAvgPaceSecPerKm(),
       };
     }

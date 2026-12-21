@@ -271,7 +271,7 @@ service cloud.firestore {
         allow get: if isValidId(userId)
           && isValidId(runId)
           && isOwner(userId)
-          && (resource == null || existing().ownerId == request.auth.uid);
+          && (resource == null || !('ownerId' in resource.data) || existing().ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid;
@@ -290,12 +290,17 @@ service cloud.firestore {
         allow update: if isValidId(userId)
           && isValidId(runId)
           && isOwner(userId)
-          && isValidRunBackup(incoming(), userId, runId)
-          && incoming().id == existing().id
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
+          && (!('ownerId' in existing()) || existing().ownerId == request.auth.uid)
+          && (!('id' in incoming()) || incoming().id == runId)
+          && (!('ownerId' in incoming()) || incoming().ownerId == userId)
+          && (!('id' in existing()) || incoming().id == existing().id)
+          && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+          && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
           && incoming().updatedAt == request.time
-          && existing().ownerId == request.auth.uid
+          && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 80
+          && incoming().distanceKm is number && incoming().distanceKm >= 0 && incoming().distanceKm <= 500
+          && (!('avgPaceSecPerKm' in incoming()) || isOptionalPositiveNumber(incoming().avgPaceSecPerKm, 3600))
+          && (!('calories' in incoming()) || (incoming().calories is number && incoming().calories >= 0 && incoming().calories <= 20000))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title',
             'distanceKm',
@@ -307,7 +312,7 @@ service cloud.firestore {
         allow delete: if isValidId(userId)
           && isValidId(runId)
           && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (!('ownerId' in existing()) || existing().ownerId == request.auth.uid);
       }
 
       function isValidAdClaim(data, userId, claimId) {

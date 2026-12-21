@@ -1,4 +1,4 @@
 {
-  "version": "1.0.1",
-  "notes": "Initial release"
+  "version": "1.0.2",
+  "notes": "Cloud sync diagnostics and cache refresh"
 }

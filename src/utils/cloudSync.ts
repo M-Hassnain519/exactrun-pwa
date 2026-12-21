@@ -44,6 +44,7 @@ import {
   replaceRewardedAdClaims,
   REWARDED_AD_POINTS,
 } from './gamification';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 interface CloudRoutePoint {
   lat: number;
@@ -134,10 +135,31 @@ export type SyncErrorKind =
 export interface ClassifiedSyncError {
   kind: SyncErrorKind;
   code: string;
+  operationType?: string | null;
   isRetryable: boolean;
   summary: string;
   detail: string;
   path?: string | null;
+}
+
+/**
+ * Strip any repeated leading error-code prefixes (e.g. "permission-denied: permission-denied: ...")
+ * so UI banners never display duplicated codes from newly thrown or previously persisted errors.
+ */
+export function normalizeSyncErrorSummary(code: string, raw: string | null | undefined): string {
+  const safeCode = (code || '').trim().toLowerCase();
+  let text = (raw || '').trim();
+  if (!text) return 'Sync failed';
+
+  const escaped = safeCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const codePattern = escaped
+    ? new RegExp(`^(?:${escaped}|permission-denied)\\s*:\\s*`, 'i')
+    : /^permission-denied\s*:\s*/i;
+
+  for (let i = 0; i < 4 && codePattern.test(text); i += 1) {
+    text = text.replace(codePattern, '').trim();
+  }
+  return text || 'Sync failed';
 }
 
 export class CloudSyncValidationError extends Error {
@@ -209,20 +231,21 @@ export function classifySyncError(err: unknown): ClassifiedSyncError {
       ? err.message
       : String(err ?? 'Unknown sync error');
 
+  const operationType =
+    err instanceof FirestoreDiagnosticError ? err.operationType : null;
+  const opTag = operationType ? `[${operationType.toUpperCase()}] ` : '';
+
   let authUserId: string | null | undefined;
-  let emailVerified: boolean | null | undefined;
   if (err instanceof FirestoreDiagnosticError) {
     authUserId = err.info.authInfo.userId;
-    emailVerified = err.info.authInfo.emailVerified;
   } else {
     try {
       const parsed = JSON.parse(rawMessage) as {
         error?: string;
-        authInfo?: { userId?: string | null; emailVerified?: boolean | null };
+        authInfo?: { userId?: string | null };
       };
       if (typeof parsed.error === 'string') rawMessage = parsed.error;
       authUserId = parsed.authInfo?.userId;
-      emailVerified = parsed.authInfo?.emailVerified;
     } catch {
       // Plain error string
     }
@@ -235,9 +258,10 @@ export function classifySyncError(err: unknown): ClassifiedSyncError {
     return {
       kind: 'validation',
       code: code || 'invalid-argument',
+      operationType,
       isRetryable: false,
-      summary: 'Invalid run record format',
-      detail: `${code || 'invalid-argument'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      summary: `${opTag}Invalid run record format`,
+      detail: `${code || 'invalid-argument'}: ${opTag}${rawMessage}${path ? ` (${path})` : ''}`,
       path,
     };
   }
@@ -246,9 +270,10 @@ export function classifySyncError(err: unknown): ClassifiedSyncError {
     return {
       kind: 'conflict',
       code,
+      operationType,
       isRetryable: false,
-      summary: 'Run already exists in cloud',
-      detail: `${code}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      summary: `${opTag}Run already exists in cloud`,
+      detail: `${code}: ${opTag}${rawMessage}${path ? ` (${path})` : ''}`,
       path,
     };
   }
@@ -257,9 +282,10 @@ export function classifySyncError(err: unknown): ClassifiedSyncError {
     return {
       kind: 'auth_missing',
       code: code || 'unauthenticated',
+      operationType,
       isRetryable: false,
-      summary: 'Sign-in session expired',
-      detail: `${code || 'unauthenticated'}: ${rawMessage}${path ? ` (${path})` : ''}`,
+      summary: `${opTag}Sign-in session expired`,
+      detail: `${code || 'unauthenticated'}: ${opTag}${rawMessage}${path ? ` (${path})` : ''}`,
       path,
     };
   }
@@ -267,15 +293,14 @@ export function classifySyncError(err: unknown): ClassifiedSyncError {
   if (code === 'permission-denied' || lower.includes('missing or insufficient permissions')) {
     const authNote = !authUserId
       ? 'No active signed-in user'
-      : emailVerified === false
-      ? 'Google email is not verified'
       : 'Firestore rules rejected this write/read';
     return {
       kind: 'permission_denied',
       code: code || 'permission-denied',
+      operationType,
       isRetryable: false,
-      summary: authNote,
-      detail: `${code || 'permission-denied'}: ${authNote}${path ? ` (${path})` : ''} — ${rawMessage}`,
+      summary: `${opTag}${authNote}${path ? ` (${path})` : ''}`,
+      detail: `${code || 'permission-denied'}: ${opTag}${authNote}${path ? ` (${path})` : ''} — ${rawMessage}`,
       path,
     };
   }
@@ -779,19 +804,110 @@ export function mergeRunLists(
   );
 }
 
-async function ensureUserMeta(uid: string): Promise<boolean> {
+const ensureUserMetaInFlight = new Map<string, Promise<void>>();
+
+function assertAuthenticatedUser(uid: string, path: string | null = null): void {
+  if (!uid) {
+    throw new FirestoreDiagnosticError(
+      Object.assign(new Error('No authenticated user UID available for cloud sync.'), {
+        code: 'unauthenticated',
+      }),
+      OperationType.WRITE,
+      path
+    );
+  }
+  const current = auth.currentUser;
+  if (!current) {
+    throw new FirestoreDiagnosticError(
+      Object.assign(new Error('Authentication session is not active.'), {
+        code: 'unauthenticated',
+      }),
+      OperationType.WRITE,
+      path ?? `users/${uid}`
+    );
+  }
+  if (current.uid !== uid) {
+    throw new FirestoreDiagnosticError(
+      Object.assign(
+        new Error('Authenticated user changed during sync; aborted to protect account isolation.'),
+        { code: 'permission-denied' }
+      ),
+      OperationType.WRITE,
+      path ?? `users/${uid}`
+    );
+  }
+}
+
+async function ensureUserMetaDoc(uid: string): Promise<void> {
   const userPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
+  assertAuthenticatedUser(uid, userPath);
+
+  const inFlight = ensureUserMetaInFlight.get(uid);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const task = (async () => {
+    const userRef = doc(db, 'users', uid);
+    let exists = false;
+    try {
+      const snap = await getDoc(userRef);
+      exists = snap.exists();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+
+    if (exists) {
+      return;
+    }
+
+    try {
+      await setDoc(userRef, {
+        uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        lastSyncAt: serverTimestamp(),
+      });
+    } catch (createErr) {
+      // If a concurrent tab/session created users/{uid} after our getDoc,
+      // re-check existence instead of failing with permission-denied on createdAt.
+      const code = getFirebaseErrorCode(createErr);
+      if (code === 'permission-denied' || code === 'already-exists') {
+        try {
+          const retrySnap = await getDoc(userRef);
+          if (retrySnap.exists()) {
+            return;
+          }
+        } catch {
+          // Fall through to report the original create error accurately.
+        }
+      }
+      handleFirestoreError(createErr, OperationType.CREATE, userPath);
+    }
+  })().finally(() => {
+    ensureUserMetaInFlight.delete(uid);
+  });
+
+  ensureUserMetaInFlight.set(uid, task);
+  return task;
+}
+
+async function touchUserLastSync(uid: string): Promise<void> {
+  if (auth.currentUser?.uid !== uid) return;
   try {
-    const snap = await getDoc(userRef);
-    return snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
+    await updateDoc(doc(db, 'users', uid), {
+      updatedAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
+    });
+  } catch (err) {
+    // Non-fatal metadata update; never block or misattribute run syncs.
+    console.warn('[ExactRun Sync] Could not update lastSyncAt metadata:', classifySyncError(err).detail);
   }
 }
 
 export async function fetchCloudRuns(uid: string): Promise<RunRecord[]> {
   const runsPath = `users/${uid}/runs`;
+  assertAuthenticatedUser(uid, runsPath);
   try {
     const q = query(
       collection(db, 'users', uid, 'runs'),
@@ -815,31 +931,15 @@ export async function backupRunsToCloud(
   failed: Array<{ runId: string; error: ClassifiedSyncError }>;
   totalCloudCount: number;
 }> {
-  const userExists = await ensureUserMeta(uid);
+  assertAuthenticatedUser(uid, `users/${uid}/runs`);
+  await ensureUserMetaDoc(uid);
   const existingCloudRuns = await fetchCloudRuns(uid);
-  const existingIds = new Set(existingCloudRuns.map((r) => r.id));
+  const existingIds = new Set(existingCloudRuns.map((r) => sanitizeId(r.id)));
 
   const missingLocal = localRuns.filter((r) => !existingIds.has(sanitizeId(r.id)));
-  const userRef = doc(db, 'users', uid);
 
   if (missingLocal.length === 0) {
-    try {
-      if (!userExists) {
-        await setDoc(userRef, {
-          uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-          lastSyncAt: serverTimestamp(),
-        });
-      } else {
-        await updateDoc(userRef, {
-          updatedAt: serverTimestamp(),
-          lastSyncAt: serverTimestamp(),
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
-    }
+    await touchUserLastSync(uid);
     return {
       uploadedCount: 0,
       updatedCount: 0,
@@ -856,6 +956,7 @@ export async function backupRunsToCloud(
   const failed: Array<{ runId: string; error: ClassifiedSyncError }> = [];
 
   for (let i = 0; i < missingLocal.length; i += chunkSize) {
+    assertAuthenticatedUser(uid, `users/${uid}/runs`);
     const chunk = missingLocal.slice(i, i + chunkSize);
     const validPairs: Array<{ run: RunRecord; payload: CloudRunDocument }> = [];
 
@@ -876,23 +977,9 @@ export async function backupRunsToCloud(
 
     if (validPairs.length === 0) continue;
 
+    // Write ONLY run documents in this batch so a users/{uid} metadata issue
+    // can never block or misattribute a users/{uid}/runs/{runId} write.
     const batch = writeBatch(db);
-    if (i === 0) {
-      if (!userExists) {
-        batch.set(userRef, {
-          uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-          lastSyncAt: serverTimestamp(),
-        });
-      } else {
-        batch.update(userRef, {
-          updatedAt: serverTimestamp(),
-          lastSyncAt: serverTimestamp(),
-        });
-      }
-    }
-
     for (const { payload } of validPairs) {
       const runRef = doc(db, 'users', uid, 'runs', payload.id);
       batch.set(runRef, {
@@ -925,6 +1012,10 @@ export async function backupRunsToCloud(
     }
   }
 
+  if (uploadedCount > 0 || updatedCount > 0) {
+    await touchUserLastSync(uid);
+  }
+
   return {
     uploadedCount,
     updatedCount,
@@ -952,17 +1043,22 @@ export async function syncSingleRunToCloud(
 ): Promise<{ status: 'created' | 'updated' | 'already_exists'; id: string }> {
   const payload = sanitizeRunForCloud(run, uid);
   const path = `users/${uid}/runs/${payload.id}`;
+  assertAuthenticatedUser(uid, path);
+
   const validationIssue = validateCloudRunPayload(payload);
   if (validationIssue) {
     throw new CloudSyncValidationError(validationIssue, path);
   }
 
-  const userExists = await ensureUserMeta(uid);
-  const userRef = doc(db, 'users', uid);
+  // Ensure parent users/{uid} exists independently before touching runs/{runId},
+  // so any parent doc failure reports path users/{uid} instead of blaming the run.
+  await ensureUserMetaDoc(uid);
+
   const runRef = doc(db, 'users', uid, 'runs', payload.id);
 
   // Check existence first so retries of already-uploaded runs never violate
   // firestore.rules update constraints (which forbid rewriting createdAt/splits/route).
+  const currentUid = auth.currentUser?.uid ?? null;
   let existingData: Partial<CloudRunDocument> | null = null;
   try {
     const snap = await getDoc(runRef);
@@ -970,6 +1066,15 @@ export async function syncSingleRunToCloud(
       existingData = snap.data() as Partial<CloudRunDocument>;
     }
   } catch (error) {
+    console.error('[ExactRun Sync] Diagnostic GET failed', {
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      operation: 'GET',
+      path,
+      requestedUid: uid,
+      authCurrentUid: currentUid,
+      uidMatch: currentUid === uid,
+    });
     handleFirestoreError(error, OperationType.GET, path);
   }
 
@@ -992,39 +1097,51 @@ export async function syncSingleRunToCloud(
         calories: payload.calories ?? 0,
         updatedAt: serverTimestamp(),
       });
+      await touchUserLastSync(uid);
       return { status: 'updated', id: payload.id };
     } catch (error) {
+      console.error('[ExactRun Sync] Diagnostic UPDATE failed', {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId,
+        operation: 'UPDATE',
+        path,
+        requestedUid: uid,
+        authCurrentUid: auth.currentUser?.uid ?? null,
+        uidMatch: auth.currentUser?.uid === uid,
+        existingHasOwnerId: 'ownerId' in existingData,
+        existingOwnerMatchesUid: existingData.ownerId === uid,
+      });
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
 
-  const batch = writeBatch(db);
-  if (!userExists) {
-    batch.set(userRef, {
-      uid,
+  try {
+    await setDoc(runRef, {
+      ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-      lastSyncAt: serverTimestamp(),
     });
-  } else {
-    batch.update(userRef, {
-      updatedAt: serverTimestamp(),
-      lastSyncAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(runRef, {
-    ...payload,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-    return { status: 'created', id: payload.id };
   } catch (error) {
+    console.error('[ExactRun Sync] Diagnostic CREATE failed', {
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      operation: 'CREATE',
+      path,
+      requestedUid: uid,
+      authCurrentUid: auth.currentUser?.uid ?? null,
+      uidMatch: auth.currentUser?.uid === uid,
+      payloadKeys: Object.keys(payload),
+      splitsCount: payload.splits.length,
+      splits500mCount: payload.splits500m?.length ?? 0,
+      routeCount: payload.route.length,
+      durationSec: payload.durationSec,
+      distanceKm: payload.distanceKm,
+    });
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+
+  await touchUserLastSync(uid);
+  return { status: 'created', id: payload.id };
 }
 
 export async function updateCloudRunTitle(
@@ -1036,6 +1153,7 @@ export async function updateCloudRunTitle(
   const safeTitle = title.trim().slice(0, 80);
   if (!safeTitle) return;
   const path = `users/${uid}/runs/${safeId}`;
+  assertAuthenticatedUser(uid, path);
   const runRef = doc(db, 'users', uid, 'runs', safeId);
   let exists = false;
   try {
@@ -1066,6 +1184,7 @@ export async function updateCloudRunMetrics(
 ): Promise<void> {
   const safeId = sanitizeId(runId);
   const path = `users/${uid}/runs/${safeId}`;
+  assertAuthenticatedUser(uid, path);
   const safeDistance = Math.min(500, Math.max(0, Number(patch.distanceKm) || 0));
   const safePace =
     typeof patch.avgPaceSecPerKm === 'number' &&
@@ -1099,6 +1218,7 @@ export async function updateCloudRunMetrics(
 export async function deleteCloudRun(uid: string, runId: string): Promise<void> {
   const safeId = sanitizeId(runId);
   const path = `users/${uid}/runs/${safeId}`;
+  assertAuthenticatedUser(uid, path);
   const runRef = doc(db, 'users', uid, 'runs', safeId);
   let exists = false;
   try {
@@ -1144,7 +1264,8 @@ export async function syncProfileToCloud(
   uid: string,
   profile: RunnerProfile
 ): Promise<void> {
-  const userExists = await ensureUserMeta(uid);
+  assertAuthenticatedUser(uid, `users/${uid}`);
+  await ensureUserMetaDoc(uid);
   const userRef = doc(db, 'users', uid);
   const rawAge =
     typeof profile.age === 'number' && Number.isFinite(profile.age)
@@ -1159,23 +1280,13 @@ export async function syncProfileToCloud(
   };
 
   try {
-    if (!userExists) {
-      await setDoc(userRef, {
-        uid,
-        profile: cleanProfile,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        lastSyncAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userRef, {
-        profile: cleanProfile,
-        updatedAt: serverTimestamp(),
-        lastSyncAt: serverTimestamp(),
-      });
-    }
+    await updateDoc(userRef, {
+      profile: cleanProfile,
+      updatedAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
 
@@ -1202,7 +1313,8 @@ export async function syncGamificationToCloud(
   rawDisplayName: string | null | undefined,
   gamification: GamificationState
 ): Promise<void> {
-  const userExists = await ensureUserMeta(uid);
+  assertAuthenticatedUser(uid, `users/${uid}`);
+  await ensureUserMetaDoc(uid);
   const userRef = doc(db, 'users', uid);
 
   const safeSummary = {
@@ -1215,42 +1327,33 @@ export async function syncGamificationToCloud(
     rankTier: sanitizeRankTier(gamification.rankTier),
   };
 
-  const batch = writeBatch(db);
-  if (!userExists) {
-    batch.set(userRef, {
-      uid,
-      gamification: safeSummary,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      lastSyncAt: serverTimestamp(),
-    });
-  } else {
-    batch.update(userRef, {
+  try {
+    await updateDoc(userRef, {
       gamification: safeSummary,
       updatedAt: serverTimestamp(),
       lastSyncAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 
   if (safeSummary.leaderboardUnlocked) {
     const lbRef = doc(db, 'leaderboard', uid);
-    batch.set(lbRef, {
-      uid,
-      displayName: toSafePublicRunnerName(rawDisplayName),
-      weekKey: safeSummary.currentWeekKey,
-      weeklyPoints: safeSummary.weeklyPoints,
-      totalPoints: safeSummary.totalPoints,
-      currentStreak: safeSummary.currentStreak,
-      rankTier: safeSummary.rankTier,
-      leaderboardUnlocked: true,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+    try {
+      await setDoc(lbRef, {
+        uid,
+        displayName: toSafePublicRunnerName(rawDisplayName),
+        weekKey: safeSummary.currentWeekKey,
+        weeklyPoints: safeSummary.weeklyPoints,
+        totalPoints: safeSummary.totalPoints,
+        currentStreak: safeSummary.currentStreak,
+        rankTier: safeSummary.rankTier,
+        leaderboardUnlocked: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `leaderboard/${uid}`);
+    }
   }
 }
 
@@ -1312,44 +1415,39 @@ export async function syncSingleAdClaimToCloud(
   uid: string,
   claim: RewardedAdClaimRecord
 ): Promise<void> {
-  const userExists = await ensureUserMeta(uid);
   const safeId = sanitizeId(claim.id);
-  const userRef = doc(db, 'users', uid);
+  const path = `users/${uid}/adClaims/${safeId}`;
+  assertAuthenticatedUser(uid, path);
+  await ensureUserMetaDoc(uid);
   const claimRef = doc(db, 'users', uid, 'adClaims', safeId);
 
-  const batch = writeBatch(db);
-  if (!userExists) {
-    batch.set(userRef, {
-      uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      lastSyncAt: serverTimestamp(),
-    });
-  } else {
-    batch.update(userRef, {
-      updatedAt: serverTimestamp(),
-      lastSyncAt: serverTimestamp(),
-    });
+  try {
+    const existing = await getDoc(claimRef);
+    if (existing.exists()) {
+      return;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
-
-  batch.set(claimRef, {
-    id: safeId,
-    ownerId: uid,
-    dateIso: claim.dateIso.slice(0, 40),
-    dateKey: claim.dateKey.slice(0, 10),
-    weekKey: claim.weekKey.slice(0, 10),
-    pointsAwarded: REWARDED_AD_POINTS,
-    mode: claim.mode,
-    completionToken: claim.completionToken.slice(0, 64),
-    integritySeal: claim.integritySeal.slice(0, 16),
-    createdAt: serverTimestamp(),
-  });
 
   try {
-    await batch.commit();
+    await setDoc(claimRef, {
+      id: safeId,
+      ownerId: uid,
+      dateIso: claim.dateIso.slice(0, 40),
+      dateKey: claim.dateKey.slice(0, 10),
+      weekKey: claim.weekKey.slice(0, 10),
+      pointsAwarded: REWARDED_AD_POINTS,
+      mode: claim.mode,
+      completionToken: claim.completionToken.slice(0, 64),
+      integritySeal: claim.integritySeal.slice(0, 16),
+      createdAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `users/${uid}/adClaims/${safeId}`);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
+
+  await touchUserLastSync(uid);
 }
 
 export async function backupMissingAdClaimsToCloud(

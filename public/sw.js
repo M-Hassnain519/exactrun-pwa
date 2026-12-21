@@ -1,4 +1,4 @@
-const CACHE_NAME = 'exactrun-static-v7';
+const CACHE_NAME = 'exactrun-static-v8';
 
 const PRECACHE_URLS = [
   '/',
