@@ -285,6 +285,13 @@ export function CoachScreen({
   const [scheduleApplyError, setScheduleApplyError] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height: string;
+    top: string;
+  } | null>(null);
 
   // Abort active stream on unmount
   useEffect(() => {
@@ -292,6 +299,74 @@ export function CoachScreen({
       streamAbortRef.current?.abort();
     };
   }, []);
+
+  // Lock outer document scroll while CoachScreen is mounted so the header & tabs
+  // never scroll off-screen on Android Chrome / mobile WebView.
+  useEffect(() => {
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, []);
+
+  // Sync shell height & top offset to visualViewport so Android software keyboard
+  // keeps the composer visible above the keyboard and restores cleanly on close.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const updateViewport = () => {
+      const keyboardOrZoomActive =
+        Math.abs(vv.height - window.innerHeight) > 4 || vv.offsetTop > 0;
+      if (keyboardOrZoomActive) {
+        setViewportStyle({
+          height: `${Math.round(vv.height)}px`,
+          top: `${Math.round(vv.offsetTop)}px`,
+        });
+      } else {
+        setViewportStyle(null);
+      }
+
+      if (activeTab === 'chat' && shouldAutoScrollRef.current && chatScrollRef.current) {
+        const el = chatScrollRef.current;
+        requestAnimationFrame(() => {
+          el.scrollTop = el.scrollHeight;
+        });
+      }
+    };
+
+    updateViewport();
+    vv.addEventListener('resize', updateViewport);
+    vv.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    return () => {
+      vv.removeEventListener('resize', updateViewport);
+      vv.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+    };
+  }, [activeTab]);
+
+  // Auto-grow the message composer up to max height without vertical clipping.
+  useEffect(() => {
+    if (activeTab !== 'chat') return;
+    const el = composerRef.current;
+    if (!el) return;
+    const minPx = 44;
+    const maxPx = 132;
+    el.style.height = 'auto';
+    const borderY = Math.max(0, el.offsetHeight - el.clientHeight);
+    const contentHeight = el.scrollHeight + borderY;
+    const nextHeight = Math.min(contentHeight, maxPx);
+    el.style.height = `${Math.max(minPx, nextHeight)}px`;
+    el.style.overflowY = contentHeight > maxPx ? 'auto' : 'hidden';
+  }, [chatInput, activeTab]);
 
   // Reset account-scoped chat & consent whenever signed-in UID changes
   useEffect(() => {
@@ -335,9 +410,24 @@ export function CoachScreen({
     };
   }, []);
 
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom < 96;
+  };
+
   useEffect(() => {
-    if (activeTab === 'chat') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (activeTab !== 'chat') return;
+    const el = chatScrollRef.current;
+    if (!el) return;
+    // Scroll only the inner chat container (never outer document scrollIntoView)
+    // and avoid yanking the user down when they manually scrolled up to read history.
+    if (shouldAutoScrollRef.current) {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: streamingText ? 'auto' : 'smooth',
+      });
     }
   }, [messages, streamingText, isSendingChat, activeTab]);
 
@@ -371,6 +461,7 @@ export function CoachScreen({
     if (!text || sendingRef.current) return;
 
     sendingRef.current = true;
+    shouldAutoScrollRef.current = true;
     setChatError(null);
     setConfirmClearChat(false);
     if (!overrideText) setChatInput('');
@@ -722,10 +813,48 @@ export function CoachScreen({
   const isServerUnconfigured = serverStatus !== null && !serverStatus.configured;
   const isQuotaNotice = serverStatus?.configured && serverStatus.quotaAvailable === false;
 
+  const statusBanners = (
+    <>
+      {isServerUnconfigured && (
+        <div
+          role="alert"
+          className="mb-3 flex items-start gap-2.5 rounded-er-md border border-er-warning-border bg-er-warning-bg px-3.5 py-3 text-xs text-er-warning-fg"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-semibold">AI Coach backend is not configured yet</p>
+            <p className="leading-relaxed opacity-90">
+              Set the server-side <code className="font-mono">GEMINI_API_KEY</code> environment
+              variable and restart the server to enable live coaching. Existing saved plans and
+              schedule saving still work locally.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isQuotaNotice && (
+        <div
+          role="status"
+          className="mb-3 flex items-start gap-2.5 rounded-er-md border border-er-warning-border bg-er-warning-bg px-3.5 py-3 text-xs text-er-warning-fg"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p className="leading-relaxed">
+            The configured Gemini API quota is temporarily exhausted. Saved plans and{' '}
+            <span className="font-semibold">Add to My Schedule</span> continue to work without AI
+            requests.
+          </p>
+        </div>
+      )}
+    </>
+  );
+
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-er-bg text-er-primary">
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 border-b border-er-border bg-er-surface/95 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+    <div
+      style={viewportStyle ?? undefined}
+      className="fixed inset-x-0 top-0 z-20 flex h-[100dvh] flex-col overflow-hidden bg-er-bg text-er-primary"
+    >
+      {/* Fixed Top Header & Navigation Tabs */}
+      <header className="z-30 shrink-0 border-b border-er-border bg-er-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -800,43 +929,12 @@ export function CoachScreen({
         </nav>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
-        {isServerUnconfigured && (
-          <div
-            role="alert"
-            className="mb-4 flex items-start gap-2.5 rounded-er-md border border-er-warning-border bg-er-warning-bg px-3.5 py-3 text-xs text-er-warning-fg"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-1">
-              <p className="font-semibold">AI Coach backend is not configured yet</p>
-              <p className="leading-relaxed opacity-90">
-                Set the server-side <code className="font-mono">GEMINI_API_KEY</code> environment
-                variable and restart the server to enable live coaching. Existing saved plans and
-                schedule saving still work locally.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {isQuotaNotice && (
-          <div
-            role="status"
-            className="mb-4 flex items-start gap-2.5 rounded-er-md border border-er-warning-border bg-er-warning-bg px-3.5 py-3 text-xs text-er-warning-fg"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <p className="leading-relaxed">
-              The configured Gemini API quota is temporarily exhausted. Saved plans and{' '}
-              <span className="font-semibold">Add to My Schedule</span> continue to work without AI
-              requests.
-            </p>
-          </div>
-        )}
-
+      {/* Main Content (locked viewport; only inner pane scrolls) */}
+      <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden">
         {/* A. CHAT TAB (Conversational AI Coach with Streaming) */}
         {activeTab === 'chat' && (
-          <div className="flex flex-1 flex-col gap-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-er-muted">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2.5 pb-1.5 text-xs text-er-muted sm:px-6">
               <span className="truncate">
                 {dataConsent
                   ? `Sharing summary (${runContext.totalRuns} runs${runContext.avgPaceSecPerKm ? `, avg ${formatPace(runContext.avgPaceSecPerKm)}/km` : ''})`
@@ -870,8 +968,13 @@ export function CoachScreen({
               )}
             </div>
 
-            {/* Messages Stream */}
-            <div className="flex-1 space-y-3 pb-2">
+            {/* Messages Stream (sole vertical scroll region in Chat) */}
+            <div
+              ref={chatScrollRef}
+              onScroll={handleChatScroll}
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-1 pb-3 sm:px-6"
+            >
+              {statusBanners}
               {messages.map((msg, idx) => {
                 const isUser = msg.role === 'user';
                 const isFailed = isUser && msg.deliveryStatus === 'failed';
@@ -992,79 +1095,94 @@ export function CoachScreen({
                   )}
                 </div>
               )}
-              <div ref={chatEndRef} />
+              {/* Suggested Starters inside scroll pane so keyboard doesn't squeeze composer */}
+              {messages.length <= 2 && !isSendingChat && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {SUGGESTED_STARTERS.map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => void handleSendMessage(starter)}
+                      disabled={isSendingChat}
+                      className="rounded-er-md border border-er-border bg-er-surface px-3 py-2 text-left text-xs text-er-secondary shadow-er-card transition-colors hover:border-er-brand-border hover:bg-er-brand-soft hover:text-er-brand-soft-fg disabled:opacity-50"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div ref={chatEndRef} className="h-1 shrink-0" />
             </div>
 
-            {/* Suggested Starters */}
-            {messages.length <= 2 && !isSendingChat && (
-              <div className="flex flex-wrap gap-2">
-                {SUGGESTED_STARTERS.map((starter) => (
-                  <button
-                    key={starter}
-                    type="button"
-                    onClick={() => void handleSendMessage(starter)}
-                    disabled={isSendingChat}
-                    className="rounded-er-md border border-er-border bg-er-surface px-3 py-2 text-left text-xs text-er-secondary shadow-er-card transition-colors hover:border-er-brand-border hover:bg-er-brand-soft hover:text-er-brand-soft-fg disabled:opacity-50"
-                  >
-                    {starter}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Composer */}
+            {/* Fixed Bottom Composer (stays above Android keyboard & system nav bar) */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleSendMessage();
               }}
-              className="sticky bottom-0 flex items-end gap-2 border-t border-er-border bg-er-bg pt-3 pb-1"
+              className="shrink-0 border-t border-er-border bg-er-surface/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-6"
             >
-              <label htmlFor="coach-chat-input" className="sr-only">
-                Message ExactRun AI Coach
-              </label>
-              <textarea
-                id="coach-chat-input"
-                rows={1}
-                maxLength={1200}
-                dir="auto"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSendMessage();
-                  }
-                }}
-                placeholder="Ask about pacing, stamina, form, recovery, or your runs…"
-                className="min-h-[48px] max-h-32 flex-1 resize-none rounded-er-md border border-er-border bg-er-surface px-3.5 py-3 text-sm text-er-primary placeholder:text-er-muted focus:border-er-brand focus:outline-none"
-              />
-              {isSendingChat ? (
-                <button
-                  type="button"
-                  onClick={handleStopStream}
-                  aria-label="Stop response"
-                  className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-er-md border border-er-border bg-er-surface-muted text-er-primary transition-colors hover:border-er-error-border hover:text-er-error-fg"
-                >
-                  <Square className="h-4 w-4 fill-current" aria-hidden="true" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={!chatInput.trim() || isSendingChat}
-                  aria-label="Send message"
-                  className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-er-md bg-er-brand text-er-brand-fg transition-colors hover:bg-er-brand-hover disabled:opacity-40"
-                >
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
+              <div className="flex items-end gap-2">
+                <label htmlFor="coach-chat-input" className="sr-only">
+                  Message ExactRun AI Coach
+                </label>
+                <textarea
+                  ref={composerRef}
+                  id="coach-chat-input"
+                  rows={1}
+                  maxLength={1200}
+                  dir="auto"
+                  enterKeyHint="send"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onFocus={() => {
+                    if (shouldAutoScrollRef.current && chatScrollRef.current) {
+                      window.setTimeout(() => {
+                        const el = chatScrollRef.current;
+                        if (el && shouldAutoScrollRef.current) {
+                          el.scrollTop = el.scrollHeight;
+                        }
+                      }, 150);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendMessage();
+                    }
+                  }}
+                  placeholder="Ask your running coach…"
+                  className="m-0 box-border block min-h-[44px] max-h-[132px] w-full min-w-0 flex-1 resize-none appearance-none rounded-er-md border border-er-border bg-er-surface-alt px-3.5 py-[10px] text-[15px] leading-[22px] text-er-primary placeholder:leading-[22px] placeholder:text-er-muted focus:border-er-brand focus:outline-none"
+                />
+                {isSendingChat ? (
+                  <button
+                    type="button"
+                    onClick={handleStopStream}
+                    aria-label="Stop response"
+                    className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-er-md border border-er-border bg-er-surface-muted text-er-primary transition-colors hover:border-er-error-border hover:text-er-error-fg"
+                  >
+                    <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!chatInput.trim() || isSendingChat}
+                    aria-label="Send message"
+                    className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-er-md bg-er-brand text-er-brand-fg transition-colors hover:bg-er-brand-hover disabled:opacity-40"
+                  >
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </form>
           </div>
         )}
 
         {/* B. PLAN BUILDER TAB (Dedicated 3-Step Progressive Assessment — Not Chat) */}
         {activeTab === 'planner' && (
-          <div className="space-y-5">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
+            {statusBanners}
             <form
               onSubmit={handleGeneratePlan}
               className="space-y-5 rounded-er-lg border border-er-border bg-er-surface p-4 shadow-er-card sm:p-5"
@@ -1574,7 +1692,8 @@ export function CoachScreen({
 
         {/* C. MY PLANS TAB (Saved Plans, Workout Details, Tracking & Direct Schedule Save) */}
         {activeTab === 'plans' && (
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
+            {statusBanners}
             {scheduleAppliedBanner && (
               <div
                 role="status"
