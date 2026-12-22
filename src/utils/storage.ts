@@ -394,6 +394,7 @@ export function clearPendingSyncOps(): void {
 
 export interface AggregateStats {
   totalDistanceKm: number;
+  totalDurationSec: number;
   totalRuns: number;
   longestRunKm: number;
 }
@@ -402,16 +403,19 @@ export function computeAggregateStats(runs: RunRecord[]): AggregateStats {
   if (runs.length === 0) {
     return {
       totalDistanceKm: 0,
+      totalDurationSec: 0,
       totalRuns: 0,
       longestRunKm: 0,
     };
   }
 
   let totalDistanceKm = 0;
+  let totalDurationSec = 0;
   let longestRunKm = 0;
 
   for (const run of runs) {
     totalDistanceKm += run.distanceKm;
+    totalDurationSec += Math.max(0, Number(run.movingDurationSec ?? run.durationSec) || 0);
     if (run.distanceKm > longestRunKm) {
       longestRunKm = run.distanceKm;
     }
@@ -419,6 +423,7 @@ export function computeAggregateStats(runs: RunRecord[]): AggregateStats {
 
   return {
     totalDistanceKm,
+    totalDurationSec,
     totalRuns: runs.length,
     longestRunKm,
   };

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Flame,
+  Gauge,
   Lock,
   Pause,
   PauseCircle,
@@ -111,8 +112,25 @@ export function LiveRunScreen({
   const hasSplits = splits500m.length > 0 || splits.length > 0;
   const modeLabel =
     goalConfig && goalConfig.mode !== 'free' ? goalConfig.label : 'Free Run';
+  const isGpsReliableForSpeed =
+    signalQuality === 'strong' || signalQuality === 'good';
   const showCurrentPace =
-    currentPaceSecPerKm !== null && !isPaused && !isAutoPaused;
+    currentPaceSecPerKm !== null &&
+    Number.isFinite(currentPaceSecPerKm) &&
+    currentPaceSecPerKm > 0 &&
+    !isPaused &&
+    !isAutoPaused;
+  const rawSpeedKmh =
+    showCurrentPace && isGpsReliableForSpeed && !isGpsStale
+      ? 3600 / currentPaceSecPerKm
+      : null;
+  const displaySpeedKmh =
+    rawSpeedKmh !== null &&
+    Number.isFinite(rawSpeedKmh) &&
+    rawSpeedKmh > 0 &&
+    rawSpeedKmh <= 45
+      ? rawSpeedKmh.toFixed(1)
+      : null;
 
   const handlePauseToggle = () => {
     setConfirmFinish(false);
@@ -404,25 +422,44 @@ export function LiveRunScreen({
 
           <Divider />
 
-          {/* 3. Tertiary Stats: Current Pace & Calories (lower visual weight) */}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
-            <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
-              <span className="font-semibold text-er-muted">Current Pace</span>
-              <span className="font-mono text-sm font-bold tabular-nums text-er-primary">
-                {showCurrentPace ? `${formatPace(currentPaceSecPerKm)} /km` : '--:-- /km'}
-              </span>
+          {/* 3. Tertiary Stats: Current Pace, Calories & dedicated Speed row */}
+          <div className="space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+                <span className="font-semibold text-er-muted">Current Pace</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-er-primary">
+                  {showCurrentPace ? formatPace(currentPaceSecPerKm) : '--:--'}
+                </span>
+                <span className="text-er-muted whitespace-nowrap">/km</span>
+              </div>
+
+              <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                <Flame
+                  className="h-3.5 w-3.5 shrink-0 text-er-warning-fg"
+                  aria-hidden="true"
+                />
+                <span className="font-semibold text-er-muted">Calories</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-er-primary">
+                  {liveCalories}
+                </span>
+                <span className="text-er-muted whitespace-nowrap">kcal</span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <Flame
-                className="h-3.5 w-3.5 shrink-0 text-er-warning-fg"
-                aria-hidden="true"
-              />
-              <span className="font-semibold text-er-muted">Calories</span>
-              <span className="font-mono text-sm font-bold tabular-nums text-er-primary">
-                {liveCalories}
-              </span>
-              <span className="text-er-muted">kcal</span>
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-er-sm bg-er-surface-alt px-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Gauge
+                  className="h-3.5 w-3.5 shrink-0 text-er-brand-soft-fg"
+                  aria-hidden="true"
+                />
+                <span className="font-semibold text-er-muted">Speed</span>
+              </div>
+              <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap">
+                <span className="font-mono text-sm font-bold tabular-nums text-er-primary">
+                  {displaySpeedKmh !== null ? displaySpeedKmh : '--'}
+                </span>
+                <span className="text-er-muted whitespace-nowrap">km/h</span>
+              </div>
             </div>
           </div>
 

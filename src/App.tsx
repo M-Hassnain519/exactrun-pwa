@@ -11,6 +11,7 @@ import {
   RunRecord,
   SignalQuality,
   SplitRecord,
+  WeeklySchedule,
 } from './types/run';
 import {
   AntiDriftProcessor,
@@ -50,9 +51,12 @@ import {
   ClassifiedSyncError,
   classifySyncError,
   clearAuthSessionHint,
+  deleteCloudCoachPlan,
   deleteCloudRun,
+  fetchCloudCoachPlans,
   fetchCloudProfile,
   GoogleSignInError,
+  mergeCoachPlans,
   normalizeSyncErrorSummary,
   resolveStartupAuthState,
   restoreAdClaimsFromCloud,
@@ -62,13 +66,27 @@ import {
   saveAuthSessionHint,
   signInWithGoogle,
   signOutAccount,
+  fetchCloudWeeklySchedule,
+  syncCoachPlanToCloud,
   syncGamificationToCloud,
   syncProfileToCloud,
   syncSingleAdClaimToCloud,
   syncSingleRunToCloud,
+  syncWeeklyScheduleToCloud,
   updateCloudRunMetrics,
   updateCloudRunTitle,
 } from './utils/cloudSync';
+import type { CoachTrainingPlan } from './types/coach';
+import {
+  computeCoachPlanProgress,
+  loadCoachPlans,
+  saveCoachPlans,
+} from './utils/coachStorage';
+import {
+  getTodayScheduleDay,
+  loadWeeklySchedule,
+  saveWeeklySchedule,
+} from './utils/weeklySchedule';
 import type { SyncNotice } from './components/CloudSyncStrip';
 import {
   computeRunIntegritySeal,
@@ -153,6 +171,7 @@ import AdsterraBanner300x250 from './components/AdsterraBanner300x250';
 import { BottomNav, PrimaryTab } from './components/BottomNav';
 import { BrandLogo } from './components/BrandLogo';
 import { CalibrationScreen } from './components/CalibrationScreen';
+import { CoachScreen } from './components/CoachScreen';
 import { CountdownOverlay } from './components/CountdownOverlay';
 import { HistoryScreen } from './components/HistoryScreen';
 import { IntroWalkthrough } from './components/IntroWalkthrough';
@@ -194,6 +213,12 @@ export default function App() {
   );
   const [selectedRun, setSelectedRun] = useState<RunRecord | null>(null);
   const [profile, setProfile] = useState<RunnerProfile>(() => loadRunnerProfile());
+  const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>(() =>
+    loadWeeklySchedule()
+  );
+  const [coachPlans, setCoachPlans] = useState<CoachTrainingPlan[]>(() =>
+    loadCoachPlans(null)
+  );
   const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
 
   // Pre-run & live GPS telemetry state
@@ -427,6 +452,8 @@ export default function App() {
   const splitBannerTimerRef = useRef<number | null>(null);
   const userRef = useRef<User | null>(null);
   const profileRef = useRef<RunnerProfile>(profile);
+  const weeklyScheduleRef = useRef<WeeklySchedule>(weeklySchedule);
+  const coachPlansRef = useRef<CoachTrainingPlan[]>(coachPlans);
   const lastAutoRestoredUidRef = useRef<string | null>(null);
   const startupAuthResolvedRef = useRef(false);
   const pendingCloudSyncRef = useRef(false);
@@ -521,6 +548,21 @@ export default function App() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    weeklyScheduleRef.current = weeklySchedule;
+  }, [weeklySchedule]);
+
+  useEffect(() => {
+    coachPlansRef.current = coachPlans;
+  }, [coachPlans]);
+
+  // Keep coach training plans strictly isolated per account (or guest scope)
+  useEffect(() => {
+    const scopedPlans = loadCoachPlans(user?.uid ?? null);
+    setCoachPlans(scopedPlans);
+    coachPlansRef.current = scopedPlans;
+  }, [user?.uid]);
 
   // Recover mirrored run history from IndexedDB if localStorage cache was cleared
   useEffect(() => {
@@ -885,6 +927,56 @@ export default function App() {
         } catch (profErr) {
           const classified = classifySyncError(profErr);
           console.warn('[ExactRun Sync] Profile sync failed:', classified.detail);
+        }
+
+        try {
+          const cloudSchedule = await retryTransient(() =>
+            fetchCloudWeeklySchedule(activeUser.uid)
+          );
+          const localSchedule = weeklyScheduleRef.current;
+          const cloudMs = cloudSchedule
+            ? new Date(cloudSchedule.updatedAtIso).getTime() || 0
+            : 0;
+          const localMs = new Date(localSchedule.updatedAtIso).getTime() || 0;
+          if (cloudSchedule && cloudMs >= localMs) {
+            const savedSchedule = saveWeeklySchedule(cloudSchedule);
+            setWeeklySchedule(savedSchedule);
+          } else {
+            await retryTransient(() =>
+              syncWeeklyScheduleToCloud(activeUser.uid, localSchedule)
+            );
+          }
+        } catch (schedErr) {
+          const classified = classifySyncError(schedErr);
+          console.warn('[ExactRun Sync] Weekly schedule sync failed:', classified.detail);
+        }
+
+        try {
+          const cloudPlans = await retryTransient(() =>
+            fetchCloudCoachPlans(activeUser.uid)
+          );
+          const localPlans = loadCoachPlans(activeUser.uid);
+          const mergedPlans = mergeCoachPlans(localPlans, cloudPlans);
+          const savedPlans = saveCoachPlans(activeUser.uid, mergedPlans);
+          setCoachPlans(savedPlans);
+          coachPlansRef.current = savedPlans;
+          const cloudMap = new Map(cloudPlans.map((p) => [p.id, p]));
+          for (const plan of savedPlans) {
+            if (plan.status !== 'approved') continue;
+            const cloudMatch = cloudMap.get(plan.id);
+            const cloudMs = cloudMatch
+              ? new Date(cloudMatch.updatedAtIso).getTime() || 0
+              : 0;
+            const localMs = new Date(plan.updatedAtIso).getTime() || 0;
+            if (!cloudMatch || localMs > cloudMs) {
+              await retryTransient(() =>
+                syncCoachPlanToCloud(activeUser.uid, plan)
+              );
+            }
+          }
+        } catch (coachErr) {
+          const classified = classifySyncError(coachErr);
+          console.warn('[ExactRun Sync] Coach plans sync failed:', classified.detail);
         }
 
         lastAutoRestoredUidRef.current = activeUser.uid;
@@ -2757,6 +2849,84 @@ export default function App() {
     }
   };
 
+  const handleSaveWeeklySchedule = (nextSchedule: WeeklySchedule) => {
+    const saved = saveWeeklySchedule(nextSchedule);
+    setWeeklySchedule(saved);
+    weeklyScheduleRef.current = saved;
+    if (userRef.current) {
+      const uid = userRef.current.uid;
+      void retryTransient(() => syncWeeklyScheduleToCloud(uid, saved)).catch((err) => {
+        const classified = classifySyncError(err);
+        console.warn('[ExactRun Sync] Weekly schedule save sync failed:', classified.detail);
+      });
+    }
+  };
+
+  const handleOpenWeeklySchedule = useCallback(() => {
+    setScreen('profile');
+    window.setTimeout(() => {
+      document
+        .getElementById('weekly-schedule-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  }, []);
+
+  const handleSaveCoachPlan = useCallback((plan: CoachTrainingPlan) => {
+    const scopeUid = userRef.current?.uid ?? null;
+    const next = saveCoachPlans(scopeUid, [
+      plan,
+      ...coachPlansRef.current.filter((p) => p.id !== plan.id),
+    ]);
+    setCoachPlans(next);
+    coachPlansRef.current = next;
+    if (scopeUid && plan.status === 'approved') {
+      void retryTransient(() => syncCoachPlanToCloud(scopeUid, plan)).catch((err) => {
+        console.warn('[ExactRun Sync] Coach plan create sync failed:', classifySyncError(err).detail);
+      });
+    }
+  }, []);
+
+  const handleUpdateCoachPlan = useCallback((plan: CoachTrainingPlan) => {
+    const scopeUid = userRef.current?.uid ?? null;
+    const next = saveCoachPlans(
+      scopeUid,
+      coachPlansRef.current.map((p) => (p.id === plan.id ? plan : p))
+    );
+    setCoachPlans(next);
+    coachPlansRef.current = next;
+    if (scopeUid && plan.status === 'approved') {
+      void retryTransient(() => syncCoachPlanToCloud(scopeUid, plan)).catch((err) => {
+        console.warn('[ExactRun Sync] Coach plan update sync failed:', classifySyncError(err).detail);
+      });
+    }
+  }, []);
+
+  const handleDeleteCoachPlan = useCallback((planId: string) => {
+    const scopeUid = userRef.current?.uid ?? null;
+    const next = saveCoachPlans(
+      scopeUid,
+      coachPlansRef.current.filter((p) => p.id !== planId)
+    );
+    setCoachPlans(next);
+    coachPlansRef.current = next;
+    if (scopeUid) {
+      void retryTransient(() => deleteCloudCoachPlan(scopeUid, planId)).catch((err) => {
+        console.warn('[ExactRun Sync] Coach plan delete sync failed:', classifySyncError(err).detail);
+      });
+    }
+  }, []);
+
+  const activeCoachPlanSummary = useMemo(() => {
+    const firstApproved = coachPlans.find((p) => p.status === 'approved');
+    if (!firstApproved) return null;
+    const prog = computeCoachPlanProgress(firstApproved);
+    return {
+      title: firstApproved.title,
+      completedCount: prog.completedCount,
+      activeSessions: prog.activeSessions,
+    };
+  }, [coachPlans]);
+
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
@@ -3083,6 +3253,26 @@ export default function App() {
     };
   })();
 
+  if (screen === 'coach') {
+    return (
+      <CoachScreen
+        user={user}
+        runs={runs}
+        profile={profile}
+        personalBests={personalBestData.summary}
+        gamification={gamification}
+        plans={coachPlans}
+        weeklySchedule={weeklySchedule}
+        onSavePlan={handleSaveCoachPlan}
+        onUpdatePlan={handleUpdateCoachPlan}
+        onDeletePlan={handleDeleteCoachPlan}
+        onApplyWeeklySchedule={handleSaveWeeklySchedule}
+        onOpenSchedule={handleOpenWeeklySchedule}
+        onBack={() => setScreen('calibration')}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-er-bg text-er-primary">
       {showIntro && (
@@ -3336,6 +3526,10 @@ export default function App() {
                     onStartRun={handleRequestStartRun}
                     onRetryGps={requestInitialOrRetryGps}
                     gpsError={gpsError}
+                    todaySchedule={getTodayScheduleDay(weeklySchedule)}
+                    onOpenWeeklySchedule={handleOpenWeeklySchedule}
+                    onOpenCoach={() => setScreen('coach')}
+                    activeCoachPlanSummary={activeCoachPlanSummary}
                   />
                 );
               }
@@ -3416,6 +3610,8 @@ export default function App() {
                   onDiscardFailedSyncItems={handleDiscardFailedSyncItems}
                   onOpenDemo={() => setShowIntro(true)}
                   isActiveTab={isActive}
+                  weeklySchedule={weeklySchedule}
+                  onSaveWeeklySchedule={handleSaveWeeklySchedule}
                 />
               );
             }}

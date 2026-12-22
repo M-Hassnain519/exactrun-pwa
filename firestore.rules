@@ -83,13 +83,33 @@ service cloud.firestore {
         ];
     }
 
+    function isValidWeeklySchedule(schedule) {
+      return schedule is map
+        && schedule.keys().hasAll(['days', 'updatedAtIso'])
+        && schedule.keys().hasOnly([
+          'days',
+          'updatedAtIso',
+          'presetName',
+          'sourcePlanId',
+          'sourcePlanTitle',
+          'sourceWeekNumber'
+        ])
+        && schedule.days is list && schedule.days.size() == 7
+        && schedule.updatedAtIso is string && schedule.updatedAtIso.size() >= 10 && schedule.updatedAtIso.size() <= 40
+        && (!('presetName' in schedule) || schedule.presetName == null || (schedule.presetName is string && schedule.presetName.size() <= 48))
+        && (!('sourcePlanId' in schedule) || schedule.sourcePlanId == null || (schedule.sourcePlanId is string && schedule.sourcePlanId.size() <= 64))
+        && (!('sourcePlanTitle' in schedule) || schedule.sourcePlanTitle == null || (schedule.sourcePlanTitle is string && schedule.sourcePlanTitle.size() <= 100))
+        && (!('sourceWeekNumber' in schedule) || schedule.sourceWeekNumber == null || (schedule.sourceWeekNumber is number && schedule.sourceWeekNumber >= 1 && schedule.sourceWeekNumber <= 12));
+    }
+
     function isValidUserBackupMeta(data, userId) {
       return data.keys().hasAll(['uid', 'createdAt', 'updatedAt', 'lastSyncAt'])
-        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification'])
+        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification', 'weeklySchedule'])
         && isValidId(data.uid)
         && data.uid == userId
         && (!('profile' in data) || isValidProfile(data.profile))
         && (!('gamification' in data) || isValidGamificationMeta(data.gamification))
+        && (!('weeklySchedule' in data) || isValidWeeklySchedule(data.weeklySchedule))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.lastSyncAt is timestamp;
@@ -259,12 +279,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().lastSyncAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'lastSyncAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'updatedAt', 'lastSyncAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['gamification', 'updatedAt', 'lastSyncAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'gamification', 'updatedAt', 'lastSyncAt'])
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'profile',
+          'gamification',
+          'weeklySchedule',
+          'updatedAt',
+          'lastSyncAt'
+        ]);
       allow delete: if false;
 
       match /runs/{runId} {
@@ -375,6 +396,113 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if false;
+      }
+
+      function isValidCoachPlan(data, userId, planId) {
+        return data.keys().hasAll([
+            'id',
+            'ownerId',
+            'title',
+            'summary',
+            'period',
+            'experience',
+            'goalDistance',
+            'progressionNote',
+            'safetyNote',
+            'basedOnRecordedData',
+            'availableDays',
+            'availableMinutesPerSession',
+            'status',
+            'createdAtIso',
+            'updatedAtIso',
+            'sessions',
+            'createdAt',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id',
+            'ownerId',
+            'title',
+            'summary',
+            'period',
+            'experience',
+            'goalDistance',
+            'progressionNote',
+            'safetyNote',
+            'basedOnRecordedData',
+            'availableDays',
+            'availableMinutesPerSession',
+            'status',
+            'createdAtIso',
+            'updatedAtIso',
+            'sessions',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidId(data.id)
+          && data.id == planId
+          && isValidId(data.ownerId)
+          && data.ownerId == userId
+          && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+          && data.summary is string && data.summary.size() <= 400
+          && data.period in ['daily', 'weekly', 'monthly']
+          && data.experience in ['beginner', 'intermediate', 'advanced']
+          && data.goalDistance in ['1km', '2km', '5km', '10km', 'general']
+          && data.progressionNote is string && data.progressionNote.size() <= 360
+          && data.safetyNote is string && data.safetyNote.size() <= 360
+          && data.basedOnRecordedData is bool
+          && data.availableDays is list && data.availableDays.size() <= 7
+          && data.availableMinutesPerSession is number
+          && data.availableMinutesPerSession >= 15
+          && data.availableMinutesPerSession <= 180
+          && data.status == 'approved'
+          && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+          && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
+          && data.sessions is list && data.sessions.size() <= 28
+          && (data.sessions.size() == 0 || (
+            data.sessions[0] is map
+            && data.sessions[0].id is string
+            && data.sessions[0].title is string
+            && data.sessions[0].status in ['upcoming', 'completed', 'skipped']
+          ))
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      match /coachPlans/{planId} {
+        allow get: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidCoachPlan(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && isValidCoachPlan(incoming(), userId, planId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
       }
     }
 

@@ -1,6 +1,6 @@
 export type SignalQuality = 'strong' | 'good' | 'weak' | 'acquiring' | 'denied' | 'unavailable';
 
-export type AppScreen = 'calibration' | 'live' | 'summary' | 'history' | 'ranks' | 'profile';
+export type AppScreen = 'calibration' | 'live' | 'summary' | 'history' | 'ranks' | 'profile' | 'coach';
 
 export type RunnerGender = 'unspecified' | 'female' | 'male' | 'other';
 
@@ -9,6 +9,44 @@ export interface RunnerProfile {
   weightKg: number;
   heightCm: number;
   gender: RunnerGender;
+}
+
+export type WeekDayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export type ScheduledWorkoutType =
+  | 'easy'
+  | 'intervals'
+  | 'tempo'
+  | 'long'
+  | 'recovery'
+  | 'assessment'
+  | 'rest';
+
+export interface ScheduleDayPlan {
+  day: WeekDayKey;
+  type: ScheduledWorkoutType;
+  title: string;
+  details: string;
+  workoutFormat?: string | null;
+  roundsSummary?: string | null;
+  durationMin?: number | null;
+  distanceKm?: number | null;
+  warmup?: string | null;
+  mainSet?: string | null;
+  cooldown?: string | null;
+  effortGuidance?: string | null;
+  sourcePlanId?: string | null;
+  sourceSessionId?: string | null;
+  weekNumber?: number | null;
+}
+
+export interface WeeklySchedule {
+  days: ScheduleDayPlan[];
+  updatedAtIso: string;
+  presetName?: string | null;
+  sourcePlanId?: string | null;
+  sourcePlanTitle?: string | null;
+  sourceWeekNumber?: number | null;
 }
 
 export interface GpsReading {

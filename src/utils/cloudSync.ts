@@ -37,13 +37,16 @@ import {
   RunnerProfile,
   RunRecord,
   SplitRecord,
+  WeeklySchedule,
 } from '../types/run';
+import type { CoachPlanSession, CoachTrainingPlan } from '../types/coach';
 import { replaceRunHistory } from './storage';
 import {
   normalizeRankTier,
   replaceRewardedAdClaims,
   REWARDED_AD_POINTS,
 } from './gamification';
+import { sanitizeWeeklySchedule } from './weeklySchedule';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 interface CloudRoutePoint {
@@ -1290,6 +1293,69 @@ export async function syncProfileToCloud(
   }
 }
 
+export async function fetchCloudWeeklySchedule(
+  uid: string
+): Promise<WeeklySchedule | null> {
+  const userPath = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { weeklySchedule?: unknown };
+    if (!data.weeklySchedule || typeof data.weeklySchedule !== 'object') {
+      return null;
+    }
+    return sanitizeWeeklySchedule(data.weeklySchedule);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
+export async function syncWeeklyScheduleToCloud(
+  uid: string,
+  schedule: WeeklySchedule
+): Promise<void> {
+  assertAuthenticatedUser(uid, `users/${uid}`);
+  await ensureUserMetaDoc(uid);
+  const userRef = doc(db, 'users', uid);
+  const clean = sanitizeWeeklySchedule(schedule);
+
+  try {
+    await updateDoc(userRef, {
+      weeklySchedule: {
+        days: clean.days.map((d) => {
+          const item: Record<string, unknown> = {
+            day: d.day,
+            type: d.type,
+            title: d.title,
+            details: d.details,
+          };
+          if (d.workoutFormat) item.workoutFormat = d.workoutFormat;
+          if (d.roundsSummary) item.roundsSummary = d.roundsSummary;
+          if (typeof d.durationMin === 'number') item.durationMin = d.durationMin;
+          if (typeof d.distanceKm === 'number') item.distanceKm = d.distanceKm;
+          if (d.warmup) item.warmup = d.warmup;
+          if (d.mainSet) item.mainSet = d.mainSet;
+          if (d.cooldown) item.cooldown = d.cooldown;
+          if (d.effortGuidance) item.effortGuidance = d.effortGuidance;
+          if (d.sourcePlanId) item.sourcePlanId = d.sourcePlanId;
+          if (d.sourceSessionId) item.sourceSessionId = d.sourceSessionId;
+          if (typeof d.weekNumber === 'number') item.weekNumber = d.weekNumber;
+          return item;
+        }),
+        updatedAtIso: clean.updatedAtIso,
+        presetName: clean.presetName ?? null,
+        sourcePlanId: clean.sourcePlanId ?? null,
+        sourcePlanTitle: clean.sourcePlanTitle ?? null,
+        sourceWeekNumber: clean.sourceWeekNumber ?? null,
+      },
+      updatedAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
 function toSafePublicRunnerName(rawDisplayName: string | null | undefined): string {
   const trimmed = (rawDisplayName || '').trim();
   if (!trimmed || trimmed.includes('@')) {
@@ -1508,4 +1574,247 @@ export async function fetchWeeklyLeaderboard(
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+interface CloudCoachPlanDocument {
+  id: string;
+  ownerId: string;
+  title: string;
+  summary: string;
+  period: CoachTrainingPlan['period'];
+  experience: CoachTrainingPlan['experience'];
+  goalDistance: CoachTrainingPlan['goalDistance'];
+  progressionNote: string;
+  safetyNote: string;
+  basedOnRecordedData: boolean;
+  availableDays: CoachTrainingPlan['availableDays'];
+  availableMinutesPerSession: number;
+  status: 'approved';
+  createdAtIso: string;
+  updatedAtIso: string;
+  sessions: CoachPlanSession[];
+}
+
+function sanitizeCoachSessionForCloud(session: CoachPlanSession): CoachPlanSession {
+  const validStatuses: CoachPlanSession['status'][] = ['upcoming', 'completed', 'skipped'];
+  const validKinds: CoachPlanSession['workoutType'][] = [
+    'easy',
+    'intervals',
+    'tempo',
+    'long',
+    'recovery',
+    'assessment',
+    'rest',
+  ];
+  const status = validStatuses.includes(session.status) ? session.status : 'upcoming';
+  const workoutType = validKinds.includes(session.workoutType) ? session.workoutType : 'easy';
+  const safeDist =
+    typeof session.distanceKm === 'number' && Number.isFinite(session.distanceKm) && session.distanceKm >= 0
+      ? Math.min(100, Number(session.distanceKm.toFixed(2)))
+      : null;
+  const safeRpe =
+    typeof session.perceivedDifficulty === 'number' && Number.isFinite(session.perceivedDifficulty)
+      ? Math.min(10, Math.max(1, Math.round(session.perceivedDifficulty)))
+      : null;
+
+  return {
+    id: sanitizeId(session.id),
+    weekNumber: Math.min(12, Math.max(1, Math.round(Number(session.weekNumber) || 1))),
+    day: session.day,
+    title: String(session.title || 'Training Run').trim().slice(0, 80) || 'Training Run',
+    workoutType,
+    durationMin: Math.min(240, Math.max(5, Math.round(Number(session.durationMin) || 30))),
+    distanceKm: safeDist,
+    effortGuidance: String(session.effortGuidance || '').trim().slice(0, 140),
+    warmup: String(session.warmup || '').trim().slice(0, 220),
+    mainSet: String(session.mainSet || '').trim().slice(0, 320),
+    cooldown: String(session.cooldown || '').trim().slice(0, 220),
+    status,
+    completedAtIso:
+      typeof session.completedAtIso === 'string' && session.completedAtIso.length >= 10
+        ? session.completedAtIso.slice(0, 40)
+        : null,
+    perceivedDifficulty: safeRpe,
+    feedbackNote:
+      typeof session.feedbackNote === 'string' && session.feedbackNote.trim()
+        ? session.feedbackNote.trim().slice(0, 300)
+        : null,
+  };
+}
+
+function sanitizeCoachPlanForCloud(plan: CoachTrainingPlan, uid: string): CloudCoachPlanDocument {
+  const safeId = sanitizeId(plan.id);
+  const nowIso = new Date().toISOString();
+  const safeCreatedIso =
+    typeof plan.createdAtIso === 'string' && plan.createdAtIso.length >= 10
+      ? plan.createdAtIso.slice(0, 40)
+      : nowIso;
+  const safeUpdatedIso =
+    typeof plan.updatedAtIso === 'string' && plan.updatedAtIso.length >= 10
+      ? plan.updatedAtIso.slice(0, 40)
+      : nowIso;
+  const validDays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+  const availableDays = Array.isArray(plan.availableDays)
+    ? Array.from(
+        new Set(plan.availableDays.filter((d): d is typeof validDays[number] => validDays.includes(d)))
+      ).slice(0, 7)
+    : [];
+
+  return {
+    id: safeId,
+    ownerId: uid,
+    title: String(plan.title || 'Running Training Plan').trim().slice(0, 100) || 'Running Training Plan',
+    summary: String(plan.summary || '').trim().slice(0, 400),
+    period:
+      plan.period === 'daily' || plan.period === 'weekly' || plan.period === 'monthly'
+        ? plan.period
+        : 'weekly',
+    experience:
+      plan.experience === 'beginner' ||
+      plan.experience === 'intermediate' ||
+      plan.experience === 'advanced'
+        ? plan.experience
+        : 'beginner',
+    goalDistance:
+      plan.goalDistance === '1km' ||
+      plan.goalDistance === '2km' ||
+      plan.goalDistance === '5km' ||
+      plan.goalDistance === '10km' ||
+      plan.goalDistance === 'general'
+        ? plan.goalDistance
+        : 'general',
+    progressionNote: String(plan.progressionNote || '').trim().slice(0, 360),
+    safetyNote: String(plan.safetyNote || '').trim().slice(0, 360),
+    basedOnRecordedData: Boolean(plan.basedOnRecordedData),
+    availableDays,
+    availableMinutesPerSession: Math.min(
+      180,
+      Math.max(15, Math.round(Number(plan.availableMinutesPerSession) || 35))
+    ),
+    status: 'approved',
+    createdAtIso: safeCreatedIso,
+    updatedAtIso: safeUpdatedIso,
+    sessions: Array.isArray(plan.sessions)
+      ? plan.sessions.slice(0, 28).map(sanitizeCoachSessionForCloud)
+      : [],
+  };
+}
+
+export function mergeCoachPlans(
+  localPlans: CoachTrainingPlan[],
+  cloudPlans: CoachTrainingPlan[]
+): CoachTrainingPlan[] {
+  const byId = new Map<string, CoachTrainingPlan>();
+  for (const plan of [...cloudPlans, ...localPlans]) {
+    if (!plan || !plan.id) continue;
+    const existing = byId.get(plan.id);
+    if (!existing) {
+      byId.set(plan.id, plan);
+      continue;
+    }
+    const existingMs = new Date(existing.updatedAtIso).getTime() || 0;
+    const candidateMs = new Date(plan.updatedAtIso).getTime() || 0;
+    if (candidateMs >= existingMs) {
+      byId.set(plan.id, plan);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => new Date(b.updatedAtIso).getTime() - new Date(a.updatedAtIso).getTime())
+    .slice(0, 12);
+}
+
+export async function fetchCloudCoachPlans(uid: string): Promise<CoachTrainingPlan[]> {
+  const path = `users/${uid}/coachPlans`;
+  assertAuthenticatedUser(uid, path);
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'coachPlans'),
+      where('ownerId', '==', uid),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as CloudCoachPlanDocument;
+      return {
+        id: data.id,
+        title: data.title,
+        summary: data.summary,
+        period: data.period,
+        experience: data.experience,
+        goalDistance: data.goalDistance,
+        progressionNote: data.progressionNote,
+        safetyNote: data.safetyNote,
+        basedOnRecordedData: Boolean(data.basedOnRecordedData),
+        availableDays: Array.isArray(data.availableDays) ? data.availableDays : [],
+        availableMinutesPerSession: data.availableMinutesPerSession ?? 35,
+        status: 'approved',
+        createdAtIso: data.createdAtIso,
+        updatedAtIso: data.updatedAtIso,
+        sessions: Array.isArray(data.sessions) ? data.sessions : [],
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function syncCoachPlanToCloud(
+  uid: string,
+  plan: CoachTrainingPlan
+): Promise<void> {
+  if (plan.status !== 'approved') return;
+  const payload = sanitizeCoachPlanForCloud(plan, uid);
+  const path = `users/${uid}/coachPlans/${payload.id}`;
+  assertAuthenticatedUser(uid, path);
+  await ensureUserMetaDoc(uid);
+
+  const planRef = doc(db, 'users', uid, 'coachPlans', payload.id);
+  let exists = false;
+  try {
+    const snap = await getDoc(planRef);
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  try {
+    if (exists) {
+      await updateDoc(planRef, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(planRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCloudCoachPlan(
+  uid: string,
+  planId: string
+): Promise<void> {
+  const safeId = sanitizeId(planId);
+  const path = `users/${uid}/coachPlans/${safeId}`;
+  assertAuthenticatedUser(uid, path);
+  const planRef = doc(db, 'users', uid, 'coachPlans', safeId);
+  let exists = false;
+  try {
+    const snap = await getDoc(planRef);
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!exists) return;
+  try {
+    await deleteDoc(planRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 

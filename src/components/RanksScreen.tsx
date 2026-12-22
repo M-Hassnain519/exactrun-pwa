@@ -286,6 +286,28 @@ export function RanksScreen({
   const currentTierIndex = RANK_TIERS.findIndex(
     (t) => t.tier === gamification.rankTier
   );
+  const projectedTierIndex = RANK_TIERS.findIndex(
+    (t) => t.tier === guidance.projectedEndOfWeekRank
+  );
+  const projectionPrefix =
+    projectedTierIndex > currentTierIndex
+      ? 'At current pts: Promote to'
+      : projectedTierIndex < currentTierIndex
+        ? 'If week ended now:'
+        : 'At current pts: Hold';
+  const lastWeek = gamification.lastWeekOutcome;
+  const lastWeekPrevIdx = lastWeek
+    ? RANK_TIERS.findIndex((t) => t.tier === lastWeek.previousRank)
+    : -1;
+  const lastWeekNextIdx = lastWeek
+    ? RANK_TIERS.findIndex((t) => t.tier === lastWeek.nextRank)
+    : -1;
+  const lastWeekOutcomeLabel =
+    lastWeek && lastWeekNextIdx > lastWeekPrevIdx
+      ? 'Promoted'
+      : lastWeek && lastWeekNextIdx < lastWeekPrevIdx
+        ? 'Demoted'
+        : 'Held';
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -384,23 +406,32 @@ export function RanksScreen({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-er-muted">
             <span>{guidance.statusLine}</span>
             <span className="whitespace-nowrap">
-              Projected:{' '}
+              {projectionPrefix}{' '}
               <strong className={getRankTextColor(guidance.projectedEndOfWeekRank)}>
                 {guidance.projectedEndOfWeekRank}
               </strong>
             </span>
           </div>
 
-          {gamification.lastWeekOutcome && (
+          {lastWeek && (
             <p className="pt-0.5 text-xs text-er-secondary">
-              Last week ({getWeekRangeLabel(gamification.lastWeekOutcome.weekKey)}):{' '}
+              Last week result ({getWeekRangeLabel(lastWeek.weekKey)}):{' '}
               <span className="font-mono font-semibold tabular-nums text-er-primary">
-                {gamification.lastWeekOutcome.points} pts
+                {lastWeek.points} pts
               </span>{' '}
-              · {gamification.lastWeekOutcome.previousRank} →{' '}
-              <strong className={getRankTextColor(gamification.lastWeekOutcome.nextRank)}>
-                {gamification.lastWeekOutcome.nextRank}
-              </strong>
+              · {lastWeekOutcomeLabel}{' '}
+              {lastWeek.previousRank === lastWeek.nextRank ? (
+                <strong className={getRankTextColor(lastWeek.nextRank)}>
+                  {lastWeek.nextRank}
+                </strong>
+              ) : (
+                <>
+                  {lastWeek.previousRank} →{' '}
+                  <strong className={getRankTextColor(lastWeek.nextRank)}>
+                    {lastWeek.nextRank}
+                  </strong>
+                </>
+              )}
             </p>
           )}
         </div>
@@ -925,13 +956,13 @@ export function RanksScreen({
                         <span className="font-mono text-xs font-bold tabular-nums text-er-primary whitespace-nowrap">
                           {item.promoteThreshold !== null
                             ? `${item.promoteThreshold}+ pts`
-                            : `${item.retainFloor}+ pts`}
+                            : `Hold ${item.retainFloor}+ pts`}
                         </span>
                       </div>
 
                       <div className="er-caption mt-0.5">
                         {item.promoteThreshold === null
-                          ? `Top tier · Hold at ${item.retainFloor}+ pts`
+                          ? 'Top tier · No higher tier'
                           : item.retainFloor === 0
                             ? 'Starting tier · No demotion'
                             : `Promote at ${item.promoteThreshold}+ · Hold at ${item.retainFloor}+ pts`}

@@ -73,6 +73,20 @@ function formatRunDate(dateIso: string): string {
   });
 }
 
+function formatTotalTime(totalSec: number): string {
+  const safeSec = Number.isFinite(totalSec) ? Math.max(0, Math.floor(totalSec)) : 0;
+  const hours = Math.floor(safeSec / 3600);
+  const mins = Math.floor((safeSec % 3600) / 60);
+  const secs = safeSec % 60;
+  if (hours > 0) {
+    return `${hours}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  }
+  if (mins > 0) {
+    return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  }
+  return `${secs}s`;
+}
+
 function resolveRunModeMeta(run: RunRecord): { label: string; tone: BadgeTone } {
   const goal = run.goal;
   if (goal) {
@@ -260,18 +274,18 @@ export function HistoryScreen({
         onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
-      {/* Running Statistics Overview (2+1 on narrow mobile, balanced 3-col on sm+) */}
+      {/* Running Statistics Overview (2x2 on mobile, 4-col on sm+) */}
       <section
         aria-label="Overall running statistics"
-        className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
+        className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
       >
-        <Card padding="sm" className="col-span-2 min-w-0 sm:col-span-1 sm:p-4">
+        <Card padding="sm" className="min-w-0 sm:p-4">
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
-            <span>Total Distance</span>
+            <span className="truncate">Total Distance</span>
             <Route className="h-4 w-4 shrink-0 text-er-brand-soft-fg" aria-hidden="true" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="font-mono text-3xl leading-none font-bold tabular-nums text-er-brand-soft-fg sm:text-[1.75rem] lg:text-3xl">
+          <div className="mt-1.5 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="font-mono text-2xl leading-none font-bold tabular-nums text-er-brand-soft-fg sm:text-[1.45rem] lg:text-2xl">
               {stats.totalDistanceKm.toFixed(2)}
             </span>
             <span className="text-xs font-semibold text-er-muted">km</span>
@@ -280,10 +294,20 @@ export function HistoryScreen({
 
         <Card padding="sm" className="min-w-0 sm:p-4">
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
+            <span className="truncate">Total Time</span>
+            <Clock className="h-4 w-4 shrink-0 text-er-brand-soft-fg" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 font-mono text-lg leading-tight font-bold tabular-nums text-er-primary whitespace-nowrap sm:text-[1.15rem] lg:text-xl">
+            {formatTotalTime(stats.totalDurationSec)}
+          </div>
+        </Card>
+
+        <Card padding="sm" className="min-w-0 sm:p-4">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-er-secondary">
             <span className="truncate">Total Runs</span>
             <Hash className="h-4 w-4 shrink-0 text-er-brand-soft-fg" aria-hidden="true" />
           </div>
-          <div className="er-metric mt-1.5 text-2xl leading-none sm:text-[1.75rem] lg:text-3xl">
+          <div className="er-metric mt-1.5 text-2xl leading-none sm:text-[1.45rem] lg:text-2xl">
             {stats.totalRuns}
           </div>
         </Card>
@@ -294,7 +318,7 @@ export function HistoryScreen({
             <Trophy className="h-4 w-4 shrink-0 text-er-warning-fg" aria-hidden="true" />
           </div>
           <div className="mt-1.5 flex items-baseline gap-1 whitespace-nowrap">
-            <span className="er-metric text-2xl leading-none sm:text-[1.75rem] lg:text-3xl">
+            <span className="er-metric text-2xl leading-none sm:text-[1.45rem] lg:text-2xl">
               {stats.longestRunKm.toFixed(2)}
             </span>
             <span className="text-xs font-semibold text-er-muted">km</span>

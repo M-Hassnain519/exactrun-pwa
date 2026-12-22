@@ -17,6 +17,7 @@ import {
   RankTier,
   RunnerGender,
   RunnerProfile,
+  WeeklySchedule,
 } from '../types/run';
 import { RewardedAdCompletionResult } from '../utils/adService';
 import { PersonalBestSummary } from '../utils/personalBests';
@@ -31,6 +32,7 @@ import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
 import { RewardedAdCard } from './RewardedAdCard';
+import { WeeklyScheduleCard } from './WeeklyScheduleCard';
 import {
   BadgeTone,
   Button,
@@ -68,6 +70,8 @@ interface ProfileScreenProps {
   onDiscardFailedSyncItems?: () => void;
   onOpenDemo: () => void;
   isActiveTab?: boolean;
+  weeklySchedule: WeeklySchedule;
+  onSaveWeeklySchedule: (schedule: WeeklySchedule) => void;
 }
 
 const GENDER_OPTIONS: Array<{ value: RunnerGender; label: string }> = [
@@ -124,6 +128,8 @@ export function ProfileScreen({
   onDiscardFailedSyncItems,
   onOpenDemo,
   isActiveTab = true,
+  weeklySchedule,
+  onSaveWeeklySchedule,
 }: ProfileScreenProps) {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [ageInput, setAgeInput] = useState<string>(
@@ -645,6 +651,15 @@ export function ProfileScreen({
 
       {/* 4. Performance & Personal Bests (shared component reused unmodified) */}
       <PersonalBestsSection summary={personalBests} />
+
+      {/* 4b. Weekly Schedule & Presets */}
+      <div id="weekly-schedule-section" className="scroll-mt-20">
+        <WeeklyScheduleCard
+          schedule={weeklySchedule}
+          onSaveSchedule={onSaveWeeklySchedule}
+          isSignedIn={Boolean(user)}
+        />
+      </div>
 
       {/* 5. Streak Protection Settings */}
       <Card

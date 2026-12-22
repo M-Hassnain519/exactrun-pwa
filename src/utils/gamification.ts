@@ -39,7 +39,7 @@ export const RANK_TIERS: RankTierDefinition[] = [
   { tier: 'Gold 3', division: 'Gold', level: 3, retainFloor: 230, nextTier: 'Platinum 1', promoteThreshold: 300 },
   { tier: 'Platinum 1', division: 'Platinum', level: 1, retainFloor: 270, nextTier: 'Platinum 2', promoteThreshold: 340 },
   { tier: 'Platinum 2', division: 'Platinum', level: 2, retainFloor: 310, nextTier: 'Platinum 3', promoteThreshold: 380 },
-  { tier: 'Platinum 3', division: 'Platinum', level: 3, retainFloor: 340, nextTier: null, promoteThreshold: null },
+  { tier: 'Platinum 3', division: 'Platinum', level: 3, retainFloor: 350, nextTier: null, promoteThreshold: null },
 ];
 
 export function normalizeRankTier(raw: string | null | undefined): RankTier {
@@ -754,9 +754,11 @@ export function getWeeklyRankGuidance(
       demotesTo,
       statusLine:
         weeklyPoints >= def.retainFloor
-          ? `Top tier secured (${def.retainFloor}+ pts met)`
-          : `Need ${toRetain} more pts to keep ${def.tier}`,
-      targetLabel: `Stay in ${def.tier}`,
+          ? `Top tier secured this week (${def.retainFloor}+ pts met)`
+          : demotesTo
+            ? `Need ${toRetain} more pts this week to hold ${def.tier} (${demotesTo} if week ended now)`
+            : `Need ${toRetain} more pts this week to hold ${def.tier}`,
+      targetLabel: `Hold ${def.tier} this week`,
       targetPoints: def.retainFloor,
       progressPct: Math.min(100, Math.round((weeklyPoints / def.retainFloor) * 100)),
     };
@@ -768,16 +770,16 @@ export function getWeeklyRankGuidance(
 
   let statusLine: string;
   if (weeklyPoints >= def.promoteThreshold) {
-    statusLine = `Promotion to ${def.nextTier} secured (${def.promoteThreshold}+ pts met)`;
+    statusLine = `Promotion to ${def.nextTier} met (${def.promoteThreshold}+ pts)`;
   } else if (belowFloor && demotesTo) {
-    statusLine = `Need ${pointsToRetain} pts to keep ${def.tier} · ${pointsToNextTier} pts to ${def.nextTier}`;
+    statusLine = `Need ${pointsToRetain} more pts to hold ${def.tier} · ${pointsToNextTier} more to reach ${def.nextTier}`;
   } else if (safeIdx === 0) {
-    statusLine = `${pointsToNextTier} pts needed to promote to ${def.nextTier}`;
+    statusLine = `${pointsToNextTier} more pts needed to promote to ${def.nextTier}`;
   } else {
-    statusLine = `Tier secured (${def.retainFloor}+ pts) · ${pointsToNextTier} pts to ${def.nextTier}`;
+    statusLine = `Hold met (${def.retainFloor}+ pts) · ${pointsToNextTier} more pts to promote to ${def.nextTier}`;
   }
 
-  const targetLabel = belowFloor ? `Stay in ${def.tier}` : `Promote to ${def.nextTier}`;
+  const targetLabel = belowFloor ? `Hold ${def.tier} this week` : `Promote to ${def.nextTier}`;
   const targetPoints = belowFloor ? def.retainFloor : def.promoteThreshold;
 
   return {
