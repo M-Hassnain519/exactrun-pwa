@@ -83,6 +83,7 @@ export interface CoachPlanSession {
   cooldown: string;
   status: CoachSessionStatus;
   completedAtIso?: string | null;
+  completedDateKey?: string | null;
   perceivedDifficulty?: number | null; // 1–10 RPE
   feedbackNote?: string | null;
 }
@@ -175,6 +176,15 @@ export interface CoachRunContextSummary {
     gender: RunnerGender;
   };
   recentRuns: CoachRunSummaryItem[];
+  trends?: {
+    currentWeekDistanceKm: number;
+    previousWeekDistanceKm: number;
+    weekDeltaKm: number;
+    paceTrendDirection: 'improving' | 'steady' | 'slower' | 'insufficient_data';
+    paceTrendDeltaSecPerKm: number | null;
+    activeDaysLast30: number;
+    fastestKmSplitSec: number | null;
+  };
 }
 
 export interface CoachServerStatus {

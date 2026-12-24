@@ -23,6 +23,7 @@ import {
 import { calculateRunCalories } from '../utils/profile';
 import { AggregateStats } from '../utils/storage';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
+import { AnalyticsDashboard } from './AnalyticsDashboard';
 import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import {
@@ -38,6 +39,7 @@ import {
 
 type DateFilter = 'all' | '7d' | '30d' | 'year';
 type SortOption = 'newest' | 'distance' | 'duration';
+type HistoryView = 'runs' | 'analytics';
 
 interface HistoryScreenProps {
   runs: RunRecord[];
@@ -61,6 +63,8 @@ interface HistoryScreenProps {
   onDeleteRun: (id: string) => void;
   onGoToTrack: () => void;
   isActiveTab?: boolean;
+  currentStreak?: number;
+  todayDateKey?: string;
 }
 
 function formatRunDate(dateIso: string): string {
@@ -155,9 +159,13 @@ export function HistoryScreen({
   onDeleteRun,
   onGoToTrack,
   isActiveTab = true,
+  currentStreak = 0,
+  todayDateKey,
 }: HistoryScreenProps) {
+  const [historyView, setHistoryView] = useState<HistoryView>('runs');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [visibleCount, setVisibleCount] = useState<number>(40);
   const [pendingDeleteRun, setPendingDeleteRun] = useState<RunRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -202,7 +210,14 @@ export function HistoryScreen({
   const handleResetFilters = () => {
     setDateFilter('all');
     setSortBy('newest');
+    setVisibleCount(40);
   };
+
+  const visibleRuns = useMemo(
+    () => filteredRuns.slice(0, visibleCount),
+    [filteredRuns, visibleCount]
+  );
+  const remainingRunCount = Math.max(0, filteredRuns.length - visibleRuns.length);
 
   const handleOpenDelete = (run: RunRecord) => {
     setIsDeleting(false);
@@ -274,6 +289,29 @@ export function HistoryScreen({
         onDiscardFailedSyncItems={onDiscardFailedSyncItems}
       />
 
+      {/* View toggle: Runs log vs Performance Analytics */}
+      <SegmentedControl<HistoryView>
+        ariaLabel="Switch between saved runs and performance analytics"
+        size="sm"
+        value={historyView}
+        onChange={setHistoryView}
+        fullWidth
+        options={[
+          { value: 'runs', label: 'Runs' },
+          { value: 'analytics', label: 'Analytics' },
+        ]}
+      />
+
+      {historyView === 'analytics' ? (
+        <AnalyticsDashboard
+          runs={runs}
+          personalBests={personalBests}
+          currentStreak={currentStreak}
+          todayDateKey={todayDateKey}
+          onGoToTrack={onGoToTrack}
+        />
+      ) : (
+        <>
       {/* Running Statistics Overview (2x2 on mobile, 4-col on sm+) */}
       <section
         aria-label="Overall running statistics"
@@ -376,9 +414,11 @@ export function HistoryScreen({
             )}
 
             <span className="text-xs text-er-muted tabular-nums whitespace-nowrap">
-              {filteredRuns.length === runs.length
-                ? `${runs.length} shown`
-                : `${filteredRuns.length} of ${runs.length}`}
+              {visibleRuns.length < filteredRuns.length
+                ? `${visibleRuns.length} of ${filteredRuns.length} shown`
+                : filteredRuns.length === runs.length
+                  ? `${runs.length} shown`
+                  : `${filteredRuns.length} of ${runs.length}`}
             </span>
           </div>
         </section>
@@ -415,7 +455,7 @@ export function HistoryScreen({
       ) : (
         <Card as="section" aria-label="Saved runs" padding="none" className="overflow-hidden">
           <div className="divide-y divide-er-divider">
-            {filteredRuns.map((run) => {
+            {visibleRuns.map((run) => {
               const dateStr = formatRunDate(run.dateIso);
               const modeMeta = resolveRunModeMeta(run);
               const kcal =
@@ -516,7 +556,20 @@ export function HistoryScreen({
               );
             })}
           </div>
+          {remainingRunCount > 0 && (
+            <div className="border-t border-er-divider bg-er-surface-alt px-4 py-3 text-center">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleCount((prev) => prev + 40)}
+              >
+                Show {Math.min(40, remainingRunCount)} more runs ({remainingRunCount} remaining)
+              </Button>
+            </div>
+          )}
         </Card>
+      )}
+        </>
       )}
 
       {/* Centered 300x250 Banner Ad */}

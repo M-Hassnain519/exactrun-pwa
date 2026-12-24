@@ -102,14 +102,202 @@ service cloud.firestore {
         && (!('sourceWeekNumber' in schedule) || schedule.sourceWeekNumber == null || (schedule.sourceWeekNumber is number && schedule.sourceWeekNumber >= 1 && schedule.sourceWeekNumber <= 12));
     }
 
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 20 && u.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isValidFollowId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 42 && id.matches('^[a-z0-9_]{3,20}__[a-z0-9_]{3,20}$');
+    }
+
+    function isValidAthletePrivacy(p) {
+      return p is map
+        && p.keys().hasAll([
+          'username',
+          'displayName',
+          'bio',
+          'isPublic',
+          'showDistance',
+          'showRuns',
+          'showPBs',
+          'showSummaries',
+          'showAchievements',
+          'optInLeaderboard'
+        ])
+        && p.keys().hasOnly([
+          'username',
+          'displayName',
+          'bio',
+          'isPublic',
+          'showDistance',
+          'showRuns',
+          'showPBs',
+          'showSummaries',
+          'showAchievements',
+          'optInLeaderboard',
+          'updatedAtIso'
+        ])
+        && (p.username == null || isValidUsername(p.username))
+        && p.displayName is string && p.displayName.size() >= 1 && p.displayName.size() <= 40
+        && p.bio is string && p.bio.size() <= 160
+        && p.isPublic is bool
+        && p.showDistance is bool
+        && p.showRuns is bool
+        && p.showPBs is bool
+        && p.showSummaries is bool
+        && p.showAchievements is bool
+        && p.optInLeaderboard is bool
+        && (!('updatedAtIso' in p) || (p.updatedAtIso is string && p.updatedAtIso.size() >= 10 && p.updatedAtIso.size() <= 40));
+    }
+
+    function isValidPublicAthleteStats(stats) {
+      return stats is map
+        && stats.keys().hasOnly([
+          'totalRuns',
+          'totalDistanceKm',
+          'currentStreakDays',
+          'longestRunKm',
+          'rankTier',
+          'best1kmSec',
+          'best2kmSec',
+          'best5kmSec',
+          'weeklyDistanceKm',
+          'weeklyRunsCount',
+          'monthlyDistanceKm',
+          'monthlyRunsCount',
+          'unlockedBadgeIds'
+        ])
+        && (!('totalRuns' in stats) || (stats.totalRuns is number && stats.totalRuns >= 0 && stats.totalRuns <= 100000))
+        && (!('totalDistanceKm' in stats) || (stats.totalDistanceKm is number && stats.totalDistanceKm >= 0 && stats.totalDistanceKm <= 500000))
+        && (!('currentStreakDays' in stats) || (stats.currentStreakDays is number && stats.currentStreakDays >= 0 && stats.currentStreakDays <= 3650))
+        && (!('longestRunKm' in stats) || stats.longestRunKm == null || (stats.longestRunKm is number && stats.longestRunKm >= 0 && stats.longestRunKm <= 500))
+        && (!('rankTier' in stats) || stats.rankTier in [
+          'Bronze 1', 'Bronze 2', 'Bronze 3',
+          'Gold 1', 'Gold 2', 'Gold 3',
+          'Platinum 1', 'Platinum 2', 'Platinum 3'
+        ])
+        && (!('best1kmSec' in stats) || isOptionalPositiveNumber(stats.best1kmSec, 3600))
+        && (!('best2kmSec' in stats) || isOptionalPositiveNumber(stats.best2kmSec, 7200))
+        && (!('best5kmSec' in stats) || isOptionalPositiveNumber(stats.best5kmSec, 18000))
+        && (!('weeklyDistanceKm' in stats) || (stats.weeklyDistanceKm is number && stats.weeklyDistanceKm >= 0 && stats.weeklyDistanceKm <= 2000))
+        && (!('weeklyRunsCount' in stats) || (stats.weeklyRunsCount is number && stats.weeklyRunsCount >= 0 && stats.weeklyRunsCount <= 100))
+        && (!('monthlyDistanceKm' in stats) || (stats.monthlyDistanceKm is number && stats.monthlyDistanceKm >= 0 && stats.monthlyDistanceKm <= 10000))
+        && (!('monthlyRunsCount' in stats) || (stats.monthlyRunsCount is number && stats.monthlyRunsCount >= 0 && stats.monthlyRunsCount <= 500))
+        && (!('unlockedBadgeIds' in stats) || (stats.unlockedBadgeIds is list && stats.unlockedBadgeIds.size() <= 20));
+    }
+
+    function isValidUsernameLock(data, username) {
+      return data.keys().hasAll(['username', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['username', 'ownerId', 'createdAt'])
+        && isValidUsername(data.username)
+        && data.username == username
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, username) {
+      return data.keys().hasAll([
+          'username',
+          'ownerId',
+          'displayName',
+          'bio',
+          'isPublic',
+          'showDistance',
+          'showRuns',
+          'showPBs',
+          'showSummaries',
+          'showAchievements',
+          'optInLeaderboard',
+          'stats',
+          'followerCount',
+          'followingCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'username',
+          'ownerId',
+          'displayName',
+          'bio',
+          'isPublic',
+          'showDistance',
+          'showRuns',
+          'showPBs',
+          'showSummaries',
+          'showAchievements',
+          'optInLeaderboard',
+          'stats',
+          'followerCount',
+          'followingCount',
+          'lastFollowEventId',
+          'lastFollowingEventId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidUsername(data.username)
+        && data.username == username
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.bio is string && data.bio.size() <= 160
+        && data.isPublic is bool
+        && data.showDistance is bool
+        && data.showRuns is bool
+        && data.showPBs is bool
+        && data.showSummaries is bool
+        && data.showAchievements is bool
+        && data.optInLeaderboard is bool
+        && isValidPublicAthleteStats(data.stats)
+        && data.followerCount is number && data.followerCount >= 0 && data.followerCount <= 1000000
+        && data.followingCount is number && data.followingCount >= 0 && data.followingCount <= 1000000
+        && (!('lastFollowEventId' in data) || isValidFollowId(data.lastFollowEventId))
+        && (!('lastFollowingEventId' in data) || isValidFollowId(data.lastFollowingEventId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFollowEdge(data, followId) {
+      return data.keys().hasAll([
+          'id',
+          'followerUsername',
+          'followerOwnerId',
+          'followerDisplayName',
+          'targetUsername',
+          'targetDisplayName',
+          'isTargetPublic',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'followerUsername',
+          'followerOwnerId',
+          'followerDisplayName',
+          'targetUsername',
+          'targetDisplayName',
+          'isTargetPublic',
+          'createdAt'
+        ])
+        && isValidFollowId(data.id)
+        && data.id == followId
+        && isValidUsername(data.followerUsername)
+        && isValidUsername(data.targetUsername)
+        && data.followerUsername != data.targetUsername
+        && data.id == data.followerUsername + '__' + data.targetUsername
+        && isValidId(data.followerOwnerId)
+        && data.followerDisplayName is string && data.followerDisplayName.size() >= 1 && data.followerDisplayName.size() <= 40
+        && data.targetDisplayName is string && data.targetDisplayName.size() >= 1 && data.targetDisplayName.size() <= 40
+        && data.isTargetPublic is bool
+        && data.createdAt is timestamp;
+    }
+
     function isValidUserBackupMeta(data, userId) {
       return data.keys().hasAll(['uid', 'createdAt', 'updatedAt', 'lastSyncAt'])
-        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification', 'weeklySchedule'])
+        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification', 'weeklySchedule', 'athletePrivacy'])
         && isValidId(data.uid)
         && data.uid == userId
         && (!('profile' in data) || isValidProfile(data.profile))
         && (!('gamification' in data) || isValidGamificationMeta(data.gamification))
         && (!('weeklySchedule' in data) || isValidWeeklySchedule(data.weeklySchedule))
+        && (!('athletePrivacy' in data) || isValidAthletePrivacy(data.athletePrivacy))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.lastSyncAt is timestamp;
@@ -239,6 +427,7 @@ service cloud.firestore {
           'currentStreak',
           'rankTier',
           'leaderboardUnlocked',
+          'optedIn',
           'updatedAt'
         ])
         && isValidId(data.uid)
@@ -260,6 +449,7 @@ service cloud.firestore {
           'Platinum 3'
         ]
         && data.leaderboardUnlocked is bool && data.leaderboardUnlocked == true
+        && (!('optedIn' in data) || data.optedIn is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -283,6 +473,7 @@ service cloud.firestore {
           'profile',
           'gamification',
           'weeklySchedule',
+          'athletePrivacy',
           'updatedAt',
           'lastSyncAt'
         ]);
@@ -504,6 +695,101 @@ service cloud.firestore {
           && isOwner(userId)
           && existing().ownerId == request.auth.uid;
       }
+
+      function isValidCustomWorkout(data, userId, workoutId) {
+        return data.keys().hasAll([
+            'id',
+            'ownerId',
+            'title',
+            'category',
+            'rounds',
+            'workValue',
+            'workUnit',
+            'recoveryValue',
+            'recoveryUnit',
+            'warmupMin',
+            'cooldownMin',
+            'notes',
+            'createdAtIso',
+            'updatedAtIso',
+            'createdAt',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id',
+            'ownerId',
+            'title',
+            'category',
+            'rounds',
+            'workValue',
+            'workUnit',
+            'recoveryValue',
+            'recoveryUnit',
+            'targetPaceSecPerKm',
+            'warmupMin',
+            'cooldownMin',
+            'notes',
+            'createdAtIso',
+            'updatedAtIso',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidId(data.id)
+          && data.id == workoutId
+          && isValidId(data.ownerId)
+          && data.ownerId == userId
+          && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
+          && data.category in ['intervals', 'run_walk', 'tempo', 'race_prep']
+          && data.rounds is number && data.rounds >= 1 && data.rounds <= 20
+          && data.workValue is number && data.workValue >= 15 && data.workValue <= 5000
+          && data.workUnit in ['meters', 'seconds']
+          && data.recoveryValue is number && data.recoveryValue >= 15 && data.recoveryValue <= 2000
+          && data.recoveryUnit in ['meters', 'seconds']
+          && (!('targetPaceSecPerKm' in data) || data.targetPaceSecPerKm == null || (data.targetPaceSecPerKm is number && data.targetPaceSecPerKm >= 150 && data.targetPaceSecPerKm <= 1200))
+          && data.warmupMin is number && data.warmupMin >= 0 && data.warmupMin <= 30
+          && data.cooldownMin is number && data.cooldownMin >= 0 && data.cooldownMin <= 30
+          && data.notes is string && data.notes.size() <= 240
+          && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+          && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      match /customWorkouts/{workoutId} {
+        allow get: if isValidId(userId)
+          && isValidId(workoutId)
+          && isOwner(userId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(workoutId)
+          && isOwner(userId)
+          && isValidCustomWorkout(incoming(), userId, workoutId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if isValidId(userId)
+          && isValidId(workoutId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && isValidCustomWorkout(incoming(), userId, workoutId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(userId)
+          && isValidId(workoutId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
     }
 
     match /leaderboard/{userId} {
@@ -529,11 +815,190 @@ service cloud.firestore {
           'currentStreak',
           'rankTier',
           'leaderboardUnlocked',
+          'optedIn',
           'updatedAt'
         ]);
       allow delete: if isValidId(userId)
         && isOwner(userId)
         && existing().uid == request.auth.uid;
+    }
+
+    match /usernames/{username} {
+      allow get: if isValidUsername(username) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidUsername(username)
+        && isSignedIn()
+        && isValidUsernameLock(incoming(), username)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/publicProfiles/$(username))
+        && getAfter(/databases/$(database)/documents/publicProfiles/$(username)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidUsername(username)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /publicProfiles/{username} {
+      allow get: if isValidUsername(username)
+        && isSignedIn()
+        && (
+          resource == null
+          || existing().isPublic == true
+          || existing().ownerId == request.auth.uid
+        );
+
+      allow list: if isSignedIn()
+        && resource.data.isPublic == true;
+
+      allow create: if isValidUsername(username)
+        && isSignedIn()
+        && isValidPublicProfile(incoming(), username)
+        && incoming().ownerId == request.auth.uid
+        && incoming().followerCount == 0
+        && incoming().followingCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/usernames/$(username))
+        && getAfter(/databases/$(database)/documents/usernames/$(username)).data.ownerId == request.auth.uid;
+
+      allow update: if isValidUsername(username)
+        && isSignedIn()
+        && isValidPublicProfile(incoming(), username)
+        && (
+          // Action 1: Owner updates own profile, privacy toggles, or privacy-filtered stats (cannot forge counts)
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().username == existing().username
+            && incoming().createdAt == existing().createdAt
+            && incoming().followerCount == existing().followerCount
+            && incoming().followingCount == existing().followingCount
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'bio',
+              'isPublic',
+              'showDistance',
+              'showRuns',
+              'showPBs',
+              'showSummaries',
+              'showAchievements',
+              'optInLeaderboard',
+              'stats',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Atomic followerCount +/-1 synced strictly with /follows/{follower}__{username}
+          || (
+            incoming().ownerId == existing().ownerId
+            && incoming().username == existing().username
+            && incoming().createdAt == existing().createdAt
+            && incoming().followingCount == existing().followingCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followerCount', 'lastFollowEventId', 'updatedAt'])
+            && incoming().updatedAt == request.time
+            && ('lastFollowEventId' in incoming())
+            && incoming().lastFollowEventId.matches('^[a-z0-9_]{3,20}__' + username + '$')
+            && (
+              (
+                incoming().followerCount == existing().followerCount + 1
+                && existing().isPublic == true
+                && !exists(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId))
+                && existsAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId))
+                && getAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId)).data.followerOwnerId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId)).data.targetUsername == username
+              )
+              || (
+                incoming().followerCount == existing().followerCount - 1
+                && existing().followerCount >= 1
+                && exists(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId))
+                && !existsAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId))
+                && get(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId)).data.followerOwnerId == request.auth.uid
+                && get(/databases/$(database)/documents/follows/$(incoming().lastFollowEventId)).data.targetUsername == username
+              )
+            )
+          )
+          // Action 3: Atomic followingCount +/-1 by profile owner synced strictly with /follows/{username}__{target}
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().username == existing().username
+            && incoming().createdAt == existing().createdAt
+            && incoming().followerCount == existing().followerCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'lastFollowingEventId', 'updatedAt'])
+            && incoming().updatedAt == request.time
+            && ('lastFollowingEventId' in incoming())
+            && incoming().lastFollowingEventId.matches('^' + username + '__[a-z0-9_]{3,20}$')
+            && (
+              (
+                incoming().followingCount == existing().followingCount + 1
+                && !exists(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId))
+                && existsAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId))
+                && getAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId)).data.followerOwnerId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId)).data.followerUsername == username
+              )
+              || (
+                incoming().followingCount == existing().followingCount - 1
+                && existing().followingCount >= 1
+                && exists(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId))
+                && !existsAfter(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId))
+                && get(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId)).data.followerOwnerId == request.auth.uid
+                && get(/databases/$(database)/documents/follows/$(incoming().lastFollowingEventId)).data.followerUsername == username
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidUsername(username)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /follows/{followId} {
+      allow get: if isValidFollowId(followId)
+        && isSignedIn()
+        && (
+          resource == null
+          || existing().followerOwnerId == request.auth.uid
+          || existing().isTargetPublic == true
+        );
+
+      allow list: if isSignedIn()
+        && (
+          resource.data.followerOwnerId == request.auth.uid
+          || resource.data.isTargetPublic == true
+        );
+
+      allow create: if isValidFollowId(followId)
+        && isSignedIn()
+        && isValidFollowEdge(incoming(), followId)
+        && incoming().followerOwnerId == request.auth.uid
+        && incoming().isTargetPublic == true
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername))
+        && get(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername))
+        && get(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.isPublic == true
+        && getAfter(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.followerCount
+          == get(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.followerCount + 1
+        && getAfter(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.followingCount
+          == get(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.followingCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isValidFollowId(followId)
+        && isSignedIn()
+        && existing().followerOwnerId == request.auth.uid
+        && (
+          !exists(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername))
+          || getAfter(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername)).data.followerCount
+            == get(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername)).data.followerCount - 1
+        )
+        && (
+          !exists(/databases/$(database)/documents/publicProfiles/$(existing().followerUsername))
+          || getAfter(/databases/$(database)/documents/publicProfiles/$(existing().followerUsername)).data.followingCount
+            == get(/databases/$(database)/documents/publicProfiles/$(existing().followerUsername)).data.followingCount - 1
+        );
     }
   }
 }

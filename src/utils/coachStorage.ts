@@ -15,13 +15,15 @@ import type {
   WeeklySchedule,
 } from '../types/run';
 import type { PersonalBestSummary } from './personalBests';
+import type { CoachTrendSummary } from './analytics';
+import { getDayKeyForLocalDateKey, getEffectiveDayStatus, getPlanOriginLabel } from './unifiedSchedule';
 import {
   sanitizeWeeklySchedule,
   WEEK_DAYS,
 } from './weeklySchedule';
 
 export const COACH_INTRO_MESSAGE =
-  "Hi! I'm ExactRun AI Coach. I help you improve your running with personalised training plans, performance insights and expert running guidance. Tell me your goal, and let's build your running journey.";
+  "Hi! I'm ExactRun AI Coach — here for your running questions and personalised guidance on pacing, technique, intervals, recovery, and race prep using your recorded runs, personal bests, and active schedule. Whenever you want a structured multi-day training schedule, switch to Plan Builder. How can I help you run better today?";
 
 const CHAT_KEY_PREFIX = 'exactrun_coach_chat_v1_';
 const PLANS_KEY_PREFIX = 'exactrun_coach_plans_v1_';
@@ -64,7 +66,12 @@ export function loadCoachChatHistory(uid: string | null | undefined): CoachMessa
           typeof (m as CoachMessage).text === 'string'
       )
       .slice(-MAX_STORED_MESSAGES);
-    return clean.length > 0 ? clean : [createIntroMessage()];
+    if (clean.length === 0) return [createIntroMessage()];
+    // Refresh only an untouched single intro message so real user conversations are never modified.
+    if (clean.length === 1 && clean[0].id === 'coach_intro_msg' && clean[0].category === 'intro') {
+      return [{ ...clean[0], text: COACH_INTRO_MESSAGE }];
+    }
+    return clean;
   } catch {
     return [createIntroMessage()];
   }
@@ -155,7 +162,8 @@ export function buildCoachRunContext(
   runs: RunRecord[],
   profile: RunnerProfile,
   personalBests: PersonalBestSummary,
-  gamification: GamificationState
+  gamification: GamificationState,
+  trends?: CoachTrendSummary | null
 ): CoachRunContextSummary {
   const nowMs = Date.now();
   const ms7d = 7 * 24 * 60 * 60 * 1000;
@@ -239,7 +247,58 @@ export function buildCoachRunContext(
       gender: profile.gender,
     },
     recentRuns,
+    ...(trends ? { trends } : {}),
   };
+}
+
+export function buildActiveScheduleCoachSummary(
+  schedule: WeeklySchedule | null,
+  activePlan: CoachTrainingPlan | null,
+  todayDateKey: string
+): string | null {
+  if (!schedule || !Array.isArray(schedule.days) || schedule.days.length === 0) {
+    return null;
+  }
+  const dayKey = getDayKeyForLocalDateKey(todayDateKey);
+  const todayDay = schedule.days.find((d) => d.day === dayKey) ?? null;
+  const planTitle = (activePlan?.title || schedule.sourcePlanTitle || schedule.presetName || 'Weekly Schedule')
+    .trim()
+    .slice(0, 60);
+  const originLabel = activePlan ? getPlanOriginLabel(activePlan) : 'Schedule';
+  const weekNum = schedule.sourceWeekNumber ?? 1;
+
+  if (!todayDay) {
+    return `Plan: "${planTitle}" (${originLabel}, Week ${weekNum}).`.slice(0, 240);
+  }
+
+  const effectiveStatus = getEffectiveDayStatus(
+    todayDay,
+    todayDateKey,
+    activePlan?.period ?? 'weekly'
+  );
+  const targetParts: string[] = [];
+  if (todayDay.type !== 'rest') {
+    if (typeof todayDay.durationMin === 'number' && todayDay.durationMin > 0) {
+      targetParts.push(`${todayDay.durationMin}m`);
+    }
+    if (typeof todayDay.distanceKm === 'number' && todayDay.distanceKm > 0) {
+      targetParts.push(`${todayDay.distanceKm.toFixed(1)}km`);
+    }
+  }
+  const targetSuffix = targetParts.length > 0 ? ` (${targetParts.join(', ')})` : '';
+  const statusSuffix =
+    todayDay.type === 'rest'
+      ? ''
+      : effectiveStatus === 'completed'
+      ? ' [completed]'
+      : effectiveStatus === 'skipped'
+      ? ' [skipped]'
+      : ' [upcoming]';
+
+  return `Plan: "${planTitle}" (${originLabel}, W${weekNum}). Today (${todayDay.day}): ${todayDay.title} [${todayDay.type}]${targetSuffix}${statusSuffix}.`.slice(
+    0,
+    240
+  );
 }
 
 export function computeCoachPlanProgress(plan: CoachTrainingPlan): {
@@ -449,6 +508,11 @@ export function coachPlanToWeeklySchedule(
       sourcePlanId: plan.id,
       sourceSessionId: matched.id,
       weekNumber,
+      status: matched.status ?? 'upcoming',
+      completedAtIso: matched.completedAtIso ?? null,
+      completedDateKey: matched.completedDateKey ?? null,
+      perceivedDifficulty: matched.perceivedDifficulty ?? null,
+      feedbackNote: matched.feedbackNote ?? null,
     };
   });
 

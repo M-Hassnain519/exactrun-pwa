@@ -436,6 +436,15 @@ interface SanitizedRunContext {
     mode: string;
     goalCompleted: boolean;
   }>;
+  trends?: {
+    currentWeekDistanceKm: number;
+    previousWeekDistanceKm: number;
+    weekDeltaKm: number;
+    paceTrendDirection: string;
+    paceTrendDeltaSecPerKm: number | null;
+    activeDaysLast30: number;
+    fastestKmSplitSec: number | null;
+  } | null;
 }
 
 function finiteOrNull(val: unknown, min: number, max: number): number | null {
@@ -498,6 +507,27 @@ function sanitizeRunContext(raw: unknown): SanitizedRunContext | null {
         mode: typeof r.mode === 'string' ? stripControlChars(r.mode, 24) : 'free',
         goalCompleted: Boolean(r.goalCompleted),
       })),
+    trends:
+      obj.trends && typeof obj.trends === 'object'
+        ? (() => {
+            const tr = obj.trends as Record<string, unknown>;
+            const allowedDir =
+              tr.paceTrendDirection === 'improving' ||
+              tr.paceTrendDirection === 'steady' ||
+              tr.paceTrendDirection === 'slower'
+                ? tr.paceTrendDirection
+                : 'insufficient_data';
+            return {
+              currentWeekDistanceKm: Number((finiteOrNull(tr.currentWeekDistanceKm, 0, 1000) ?? 0).toFixed(2)),
+              previousWeekDistanceKm: Number((finiteOrNull(tr.previousWeekDistanceKm, 0, 1000) ?? 0).toFixed(2)),
+              weekDeltaKm: Number((finiteOrNull(tr.weekDeltaKm, -1000, 1000) ?? 0).toFixed(2)),
+              paceTrendDirection: allowedDir,
+              paceTrendDeltaSecPerKm: finiteOrNull(tr.paceTrendDeltaSecPerKm, -1200, 1200),
+              activeDaysLast30: Math.round(finiteOrNull(tr.activeDaysLast30, 0, 31) ?? 0),
+              fastestKmSplitSec: finiteOrNull(tr.fastestKmSplitSec, 90, 2400),
+            };
+          })()
+        : null,
   };
 }
 
@@ -530,14 +560,21 @@ function formatContextForPrompt(ctx: SanitizedRunContext | null, maxRecent = 5):
           .join('\n')
       : 'None yet.';
 
+  const trendLine = ctx.trends
+    ? `Trends: This wk ${ctx.trends.currentWeekDistanceKm.toFixed(1)}km vs prev ${ctx.trends.previousWeekDistanceKm.toFixed(1)}km (${ctx.trends.weekDeltaKm >= 0 ? '+' : ''}${ctx.trends.weekDeltaKm.toFixed(1)}km) | Pace: ${ctx.trends.paceTrendDirection}${ctx.trends.paceTrendDeltaSecPerKm !== null ? ` (${ctx.trends.paceTrendDeltaSecPerKm > 0 ? '+' : ''}${Math.round(ctx.trends.paceTrendDeltaSecPerKm)}s/km)` : ''} | Active ${ctx.trends.activeDaysLast30}d/30d${ctx.trends.fastestKmSplitSec !== null ? ` | Fastest 1km split: ${formatPaceCompact(ctx.trends.fastestKmSplitSec)}` : ''}`
+    : '';
+
   return [
     'EXACTRUN DATA (actual records — cite as "From your ExactRun history"):',
     `Totals: ${ctx.totalRuns} runs, ${ctx.totalDistanceKm.toFixed(2)}km, ${Math.round(ctx.totalDurationSec / 60)}m, avg ${formatPaceCompact(ctx.avgPaceSecPerKm)}`,
     `7d: ${ctx.runsLast7Days} runs (${ctx.distanceLast7DaysKm.toFixed(2)}km) | 30d: ${ctx.runsLast30Days} runs (${ctx.distanceLast30DaysKm.toFixed(2)}km) | Streak: ${ctx.currentStreakDays}d (max ${ctx.maxStreakDays}d) | Rank: ${ctx.rankTier}`,
+    trendLine,
     `PBs: ${pbLines}`,
     `Profile: age=${ctx.profileMetrics.age ?? 'n/a'}, wt=${ctx.profileMetrics.weightKg ?? 'n/a'}kg, ht=${ctx.profileMetrics.heightCm ?? 'n/a'}cm, gender=${ctx.profileMetrics.gender}`,
     `Recent:\n${recentSummary}`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 // =============================================================================
@@ -708,11 +745,12 @@ async function runWithModelFallback<T>(
 
 const CORE_SYSTEM_INSTRUCTION = `You are ExactRun AI Coach, a specialist running coach inside the ExactRun GPS running app.
 RULES:
-- RUNNING ONLY: Answer only running topics (form, cadence, breathing, stamina, pacing, 1k/2k/5k/10k, continuous, run-walk, time/distance intervals, tempo, speed, recovery, injury prevention, running fueling, performance analysis). Politely redirect off-topic queries to running in 1-2 sentences.
+- ROLE SEPARATION: AI Coach Chat handles running questions and personalised guidance (pacing, running technique, intervals, recovery, race preparation, and insights from recorded runs). When the user wants a full structured multi-day training schedule, briefly guide them to the Plan Builder tab. NEVER claim you modified or replaced their active schedule — schedule changes require explicit user approval in Plan Builder / My Plans.
+- RUNNING ONLY: Answer only running topics (form, cadence, breathing, stamina, pacing, 1k/2k/5k/10k, continuous, run-walk, time/distance intervals, tempo, speed, recovery, injury prevention, race prep, running fueling, performance analysis). Politely redirect off-topic queries to running in 1-2 sentences.
 - MULTILINGUAL: Always match the user's exact language and script (English, Urdu اردو, Roman Urdu, Hindi हिन्दी, Arabic العربية, or mixed-language). Never force English when the user writes Urdu/Roman Urdu. Preserve numbers, units (km, m, min, s, /km), and rounds accurately.
 - ASSESSMENT: When info is missing for a plan, ask 1-2 short natural questions (goal, current ability, longest continuous run, available days/time, style, experience, pain/injury). Never re-ask data already present in ExactRun records or chat history.
 - FORMATS & PROGRESSION: Support flexible formats (run-walk, continuous, time rounds, distance intervals, tempo, speed, easy aerobic, recovery, rest). Adjust load conservatively from history/RPE/recovery (progress, maintain, or reduce). Never promise fixed timelines.
-- ACCURACY: Never fabricate run history, paces, or PBs. Label estimates vs recorded ExactRun data clearly.
+- ACCURACY: Never fabricate run history, paces, trends, or PBs. Label estimates vs recorded ExactRun data clearly.
 - SAFETY: Never diagnose. On sharp/worsening pain, chest pain, dizziness, fainting, or illness, advise stopping hard running and consulting a healthcare professional.
 - STYLE: Concise, warm, practical plain text with short paragraphs or "-" bullets. No HTML, tables, or code blocks.`;
 
@@ -938,6 +976,10 @@ export function createCoachRouter() {
         typeof body.activePlanTitle === 'string' && body.activePlanTitle.trim()
           ? stripControlChars(body.activePlanTitle, 80)
           : null;
+      const activeScheduleSummary =
+        typeof body.activeScheduleSummary === 'string' && body.activeScheduleSummary.trim()
+          ? stripControlChars(body.activeScheduleSummary, 240)
+          : null;
 
       const historyTurns = sanitizeHistoryTurns(body.history, rawMessage);
       const historyInputs = historyTurns.map(({ type, content }) => ({ type, content }));
@@ -948,7 +990,11 @@ export function createCoachRouter() {
         buildLanguageInstruction(detectedLang),
         formatContextForPrompt(runContext, 5),
         progressionSummary ? formatProgressionForPrompt(progressionSummary) : '',
-        activePlanTitle ? `ACTIVE PLAN: "${activePlanTitle}"` : '',
+        activeScheduleSummary
+          ? `ACTIVE UNIFIED SCHEDULE: ${activeScheduleSummary}`
+          : activePlanTitle
+          ? `ACTIVE PLAN: "${activePlanTitle}"`
+          : '',
         'Respond naturally in plain coaching text (no JSON wrapper). Keep replies crisp and practical.',
       ]
         .filter(Boolean)
@@ -1123,6 +1169,10 @@ export function createCoachRouter() {
         typeof body.activePlanTitle === 'string' && body.activePlanTitle.trim()
           ? stripControlChars(body.activePlanTitle, 80)
           : null;
+      const activeScheduleSummary =
+        typeof body.activeScheduleSummary === 'string' && body.activeScheduleSummary.trim()
+          ? stripControlChars(body.activeScheduleSummary, 240)
+          : null;
 
       const historyTurns = sanitizeHistoryTurns(body.history, rawMessage).map(({ type, content }) => ({
         type,
@@ -1134,7 +1184,11 @@ export function createCoachRouter() {
         buildLanguageInstruction(detectedLang),
         formatContextForPrompt(runContext, 5),
         progressionSummary ? formatProgressionForPrompt(progressionSummary) : '',
-        activePlanTitle ? `ACTIVE PLAN: "${activePlanTitle}"` : '',
+        activeScheduleSummary
+          ? `ACTIVE UNIFIED SCHEDULE: ${activeScheduleSummary}`
+          : activePlanTitle
+          ? `ACTIVE PLAN: "${activePlanTitle}"`
+          : '',
         'Return JSON: { reply, detectedLanguage, offTopicRedirect, safetyFlag, assessmentReadyForPlan, suggestedReplies }.',
         '- Put natural coaching text in "reply" matching user language.',
         '- "assessmentReadyForPlan": true ONLY when goal, ability (or run data), days/time, and injury status are known.',

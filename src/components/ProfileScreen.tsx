@@ -17,8 +17,16 @@ import {
   RankTier,
   RunnerGender,
   RunnerProfile,
+  RunRecord,
   WeeklySchedule,
 } from '../types/run';
+import type { CoachMessage, CoachPlanPeriod, CoachTrainingPlan } from '../types/coach';
+import type { AthletePrivacySettings, CustomWorkout } from '../types/community';
+import type { WeekDayKey } from '../types/run';
+import type {
+  BackupRestoreSelection,
+  ParsedExactRunBackup,
+} from '../utils/backupRestore';
 import { RewardedAdCompletionResult } from '../utils/adService';
 import { PersonalBestSummary } from '../utils/personalBests';
 import {
@@ -28,11 +36,14 @@ import {
   feetInchesToCm,
 } from '../utils/profile';
 import AdsterraBanner300x250 from './AdsterraBanner300x250';
+import { BackupRestoreCard } from './BackupRestoreCard';
 import { CloudSyncStrip, SyncNotice } from './CloudSyncStrip';
 import { PersonalBestsSection } from './PersonalBestsSection';
 import { PrivacyTermsModal } from './PrivacyTermsModal';
+import { PublicProfilePrivacyCard } from './PublicProfilePrivacyCard';
 import { RewardedAdCard } from './RewardedAdCard';
 import { WeeklyScheduleCard } from './WeeklyScheduleCard';
+import { WorkoutBuilderCard } from './WorkoutBuilderCard';
 import {
   BadgeTone,
   Button,
@@ -70,8 +81,25 @@ interface ProfileScreenProps {
   onDiscardFailedSyncItems?: () => void;
   onOpenDemo: () => void;
   isActiveTab?: boolean;
-  weeklySchedule: WeeklySchedule;
+  weeklySchedule: WeeklySchedule | null;
+  activePlanPeriod?: CoachPlanPeriod;
+  todayDateKey?: string;
   onSaveWeeklySchedule: (schedule: WeeklySchedule) => void;
+  athletePrivacy?: AthletePrivacySettings;
+  isSavingPrivacy?: boolean;
+  onSaveAthletePrivacy?: (next: AthletePrivacySettings) => Promise<void> | void;
+  customWorkouts?: CustomWorkout[];
+  onSaveCustomWorkout?: (workout: CustomWorkout) => void;
+  onDeleteCustomWorkout?: (workoutId: string) => void;
+  onStartCustomWorkout?: (workout: CustomWorkout) => void;
+  onConfirmWorkoutScheduleDay?: (workout: CustomWorkout, day: WeekDayKey) => void;
+  runs?: RunRecord[];
+  coachPlans?: CoachTrainingPlan[];
+  coachChatHistory?: CoachMessage[];
+  onRestoreBackup?: (
+    backup: ParsedExactRunBackup,
+    selection: BackupRestoreSelection
+  ) => void;
 }
 
 const GENDER_OPTIONS: Array<{ value: RunnerGender; label: string }> = [
@@ -129,7 +157,21 @@ export function ProfileScreen({
   onOpenDemo,
   isActiveTab = true,
   weeklySchedule,
+  activePlanPeriod,
+  todayDateKey,
   onSaveWeeklySchedule,
+  athletePrivacy,
+  isSavingPrivacy = false,
+  onSaveAthletePrivacy,
+  customWorkouts = [],
+  onSaveCustomWorkout,
+  onDeleteCustomWorkout,
+  onStartCustomWorkout,
+  onConfirmWorkoutScheduleDay,
+  runs = [],
+  coachPlans = [],
+  coachChatHistory = [],
+  onRestoreBackup,
 }: ProfileScreenProps) {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [ageInput, setAgeInput] = useState<string>(
@@ -656,10 +698,59 @@ export function ProfileScreen({
       <div id="weekly-schedule-section" className="scroll-mt-20">
         <WeeklyScheduleCard
           schedule={weeklySchedule}
+          activePlanPeriod={activePlanPeriod}
+          todayDateKey={todayDateKey}
           onSaveSchedule={onSaveWeeklySchedule}
           isSignedIn={Boolean(user)}
         />
       </div>
+
+      {/* 4c. Phase 3 — Custom Interval & Run/Walk Workout Builder */}
+      {onSaveCustomWorkout &&
+        onDeleteCustomWorkout &&
+        onStartCustomWorkout &&
+        onConfirmWorkoutScheduleDay && (
+          <WorkoutBuilderCard
+            workouts={customWorkouts}
+            profileAge={profile.age}
+            weeklySchedule={weeklySchedule}
+            onSaveWorkout={onSaveCustomWorkout}
+            onDeleteWorkout={onDeleteCustomWorkout}
+            onStartWorkout={onStartCustomWorkout}
+            onConfirmScheduleDay={onConfirmWorkoutScheduleDay}
+          />
+        )}
+
+      {/* 4d. Phase 3 — Public Athlete Profile & Privacy Controls */}
+      {athletePrivacy && onSaveAthletePrivacy && (
+        <div id="athlete-privacy-section" className="scroll-mt-20">
+          <PublicProfilePrivacyCard
+            settings={athletePrivacy}
+            currentUid={user?.uid ?? null}
+            isSignedIn={Boolean(user)}
+            isSaving={isSavingPrivacy}
+            onSave={onSaveAthletePrivacy}
+          />
+        </div>
+      )}
+
+      {/* 4e. Backup & Restore (Schema-Validated, Non-Destructive) */}
+      {onExportBackup && onRestoreBackup && athletePrivacy && (
+        <BackupRestoreCard
+          activeUid={user?.uid ?? null}
+          currentState={{
+            runs,
+            profile,
+            coachPlans,
+            weeklySchedule,
+            customWorkouts,
+            coachChatHistory,
+            athletePrivacy,
+          }}
+          onExportBackup={onExportBackup}
+          onConfirmRestore={onRestoreBackup}
+        />
+      )}
 
       {/* 5. Streak Protection Settings */}
       <Card

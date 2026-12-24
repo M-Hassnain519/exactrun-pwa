@@ -34,6 +34,14 @@
         "gamification": {
           "type": "object",
           "description": "Verified points, streak, unlock flag, and weekly rank tier summary."
+        },
+        "weeklySchedule": {
+          "type": "object",
+          "description": "Unified weekly training schedule synced across Profile, Home, and AI Coach."
+        },
+        "athletePrivacy": {
+          "type": "object",
+          "description": "Owner-only athlete profile privacy settings (private by default, opt-in leaderboard)."
         }
       },
       "required": ["uid", "createdAt", "updatedAt", "lastSyncAt"]
@@ -204,6 +212,10 @@
           "type": "boolean",
           "description": "Must be true to appear on leaderboard."
         },
+        "optedIn": {
+          "type": "boolean",
+          "description": "Explicit opt-in flag for the Phase 3 real community leaderboard."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -349,6 +361,148 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UsernameLock": {
+      "title": "Unique Username Reservation",
+      "description": "Enforces global uniqueness for lowercase athlete usernames without exposing PII.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_]{3,20}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "ownerId", "createdAt"]
+    },
+    "PublicAthleteProfile": {
+      "title": "Public Athlete Profile",
+      "description": "Keyed by username. Private by default. Contains only privacy-filtered aggregate stats and never stores email, phone, GPS routes, or home location.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_]{3,20}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Internal ownership key for Firestore security rules only; stripped before reaching UI.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "bio": { "type": "string", "maxLength": 160 },
+        "isPublic": { "type": "boolean" },
+        "showDistance": { "type": "boolean" },
+        "showRuns": { "type": "boolean" },
+        "showPBs": { "type": "boolean" },
+        "showSummaries": { "type": "boolean" },
+        "showAchievements": { "type": "boolean" },
+        "optInLeaderboard": { "type": "boolean" },
+        "stats": { "type": "object" },
+        "followerCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "lastFollowEventId": { "type": "string", "maxLength": 45 },
+        "lastFollowingEventId": { "type": "string", "maxLength": 45 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "username",
+        "ownerId",
+        "displayName",
+        "bio",
+        "isPublic",
+        "showDistance",
+        "showRuns",
+        "showPBs",
+        "showSummaries",
+        "showAchievements",
+        "optInLeaderboard",
+        "stats",
+        "followerCount",
+        "followingCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FollowEdge": {
+      "title": "Follow Relationship Edge",
+      "description": "Deterministic ID {followerUsername}__{targetUsername} preventing duplicate and self follows, atomically synchronized with follower/following counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 8, "maxLength": 45 },
+        "followerUsername": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "followerOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerDisplayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetUsername": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "targetDisplayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isTargetPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "followerUsername",
+        "followerOwnerId",
+        "followerDisplayName",
+        "targetUsername",
+        "targetDisplayName",
+        "isTargetPublic",
+        "createdAt"
+      ]
+    },
+    "CustomWorkout": {
+      "title": "Custom Performance Workout",
+      "description": "Owner-only custom interval or run/walk workout definition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["intervals", "run_walk", "tempo", "race_prep"] },
+        "rounds": { "type": "number" },
+        "workValue": { "type": "number" },
+        "workUnit": { "type": "string", "enum": ["meters", "seconds"] },
+        "recoveryValue": { "type": "number" },
+        "recoveryUnit": { "type": "string", "enum": ["meters", "seconds"] },
+        "targetPaceSecPerKm": { "type": "number" },
+        "warmupMin": { "type": "number" },
+        "cooldownMin": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "rounds",
+        "workValue",
+        "workUnit",
+        "recoveryValue",
+        "recoveryUnit",
+        "warmupMin",
+        "cooldownMin",
+        "notes",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -368,9 +522,25 @@
       "schema": { "$ref": "#/entities/CoachPlanBackup" },
       "description": "Per-user approved AI Running Coach training plans."
     },
+    "/users/{userId}/customWorkouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/CustomWorkout" },
+      "description": "Per-user saved custom interval and run/walk workouts."
+    },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
       "description": "Non-PII weekly standings entries for runners who have unlocked the leaderboard."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameLock" },
+      "description": "Global unique lowercase username reservation locks."
+    },
+    "/publicProfiles/{username}": {
+      "schema": { "$ref": "#/entities/PublicAthleteProfile" },
+      "description": "Privacy-gated athlete profiles keyed by username."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Deterministic follow relationship edges synchronized with profile counters."
     }
   }
 }

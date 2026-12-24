@@ -38,6 +38,11 @@ export interface ScheduleDayPlan {
   sourcePlanId?: string | null;
   sourceSessionId?: string | null;
   weekNumber?: number | null;
+  status?: 'upcoming' | 'completed' | 'skipped';
+  completedAtIso?: string | null;
+  completedDateKey?: string | null;
+  perceivedDifficulty?: number | null;
+  feedbackNote?: string | null;
 }
 
 export interface WeeklySchedule {

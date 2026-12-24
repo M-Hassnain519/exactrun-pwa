@@ -117,3 +117,47 @@ export function sanitizeHeading(heading: number | null | undefined): number | nu
   }
   return heading;
 }
+
+/**
+ * Guards auto-pause exit against multipath teleport jumps and Doppler-stationary jitter.
+ * Never fabricates speed; returns false if implied anchor speed exceeds realistic human
+ * running speed (>13 m/s) or if GNSS Doppler reports essentially zero movement on a small hop.
+ */
+export function isValidAutoPauseResume(params: {
+  distFromAnchorM: number;
+  accuracyM: number;
+  dtAnchorSec: number | null;
+  dopplerSpeedMps: number | null;
+}): boolean {
+  const { distFromAnchorM, accuracyM, dtAnchorSec, dopplerSpeedMps } = params;
+  if (
+    !Number.isFinite(distFromAnchorM) ||
+    !Number.isFinite(accuracyM) ||
+    distFromAnchorM < 11 ||
+    accuracyM > 12
+  ) {
+    return false;
+  }
+
+  // Reject impossible teleport jumps (e.g. >13 m/s multipath spike) when time delta is known
+  if (dtAnchorSec !== null && Number.isFinite(dtAnchorSec) && dtAnchorSec >= 0.5) {
+    const impliedSpeedMps = distFromAnchorM / dtAnchorSec;
+    if (impliedSpeedMps > 13.0) {
+      return false;
+    }
+  }
+
+  // When GNSS Doppler explicitly reports stationary (<0.35 m/s), ignore sub-20m jitter hops
+  if (
+    dopplerSpeedMps !== null &&
+    Number.isFinite(dopplerSpeedMps) &&
+    dopplerSpeedMps >= 0 &&
+    dopplerSpeedMps < 0.35 &&
+    distFromAnchorM < 20
+  ) {
+    return false;
+  }
+
+  return true;
+}
+

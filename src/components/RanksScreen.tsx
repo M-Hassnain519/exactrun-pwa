@@ -20,9 +20,12 @@ import {
   GamificationState,
   LeaderboardEntry,
   RankTier,
+  RunRecord,
 } from '../types/run';
 import { isRewardedAdsEnabled } from '../utils/adConfig';
 import { fetchWeeklyLeaderboard } from '../utils/cloudSync';
+import type { PersonalBestSummary } from '../utils/personalBests';
+import { CommunityHubSection } from './CommunityHubSection';
 import {
   buildOverallLeaderboard,
   DAILY_RUN_POINTS_CAP,
@@ -48,12 +51,20 @@ import {
 
 export type LeaderboardFilter = 'week' | 'overall';
 
+export type RanksViewTab = 'standings' | 'community' | 'athletes';
+
 interface RanksScreenProps {
   gamification: GamificationState;
   user: User | null;
   weeklyDistanceKm?: number;
   totalDistanceKm?: number;
   onGoToTrack: () => void;
+  runs?: RunRecord[];
+  personalBests?: PersonalBestSummary;
+  myUsername?: string | null;
+  myDisplayName?: string;
+  todayDateKey?: string;
+  onOpenPrivacySettings?: () => void;
 }
 
 type DivisionName = 'Bronze' | 'Gold' | 'Platinum';
@@ -162,13 +173,21 @@ export function RanksScreen({
   weeklyDistanceKm,
   totalDistanceKm,
   onGoToTrack,
+  runs = [],
+  personalBests,
+  myUsername = null,
+  myDisplayName = 'Runner',
+  todayDateKey = '',
+  onOpenPrivacySettings,
 }: RanksScreenProps) {
   const [cloudEntries, setCloudEntries] = useState<LeaderboardEntry[] | null>(null);
   const [isLoadingBoard, setIsLoadingBoard] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
   const [boardSource, setBoardSource] = useState<'cloud' | 'local'>('local');
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [ladderExpanded, setLadderExpanded] = useState(false);
   const [activeFilter, setActiveFilter] = useState<LeaderboardFilter>('week');
+  const [ranksView, setRanksView] = useState<RanksViewTab>('standings');
 
   const isOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -331,8 +350,36 @@ export function RanksScreen({
         </Button>
       </div>
 
-      {/* A. Current Rank Overview */}
-      <Card
+      <SegmentedControl<RanksViewTab>
+        ariaLabel="Ranks and community sections"
+        value={ranksView}
+        onChange={setRanksView}
+        fullWidth
+        options={[
+          { value: 'standings', label: 'Standings' },
+          { value: 'community', label: 'Community' },
+          { value: 'athletes', label: 'Athletes' },
+        ]}
+      />
+
+      {ranksView !== 'standings' && personalBests && (
+        <CommunityHubSection
+          mode={ranksView}
+          runs={runs}
+          personalBests={personalBests}
+          gamification={gamification}
+          currentUid={user?.uid ?? null}
+          myUsername={myUsername}
+          myDisplayName={myDisplayName}
+          todayDateKey={todayDateKey}
+          onOpenPrivacySettings={onOpenPrivacySettings}
+        />
+      )}
+
+      {ranksView === 'standings' && (
+        <>
+          {/* A. Current Rank Overview */}
+          <Card
         as="section"
         aria-label="Current rank, points, and daily streak"
         padding="md"
@@ -884,97 +931,200 @@ export function RanksScreen({
         )}
       </Card>
 
-      {/* C. 9-Tier Rank Progression Ladder (Bronze, Gold, Platinum) */}
+      {/* C. Compact & Collapsible 9-Tier Rank Progression Ladder */}
       <Card
         as="section"
         aria-label="9-tier weekly rank ladder"
         padding="md"
-        className="sm:p-6"
+        className="space-y-4 sm:p-6"
       >
-        <SectionHeader
-          title="Rank Progression Ladder"
-          description="Step up 1 tier at week's end when you reach the promotion target, or stay above the floor to hold your tier."
-          className="mb-4"
-        />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <SectionHeader
+            title="Rank Progression Ladder"
+            description="Step up 1 tier at week's end when you reach the promotion target, or stay above the floor to hold your tier."
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={ladderExpanded}
+            aria-controls="full-rank-ladder-panel"
+            onClick={() => setLadderExpanded((prev) => !prev)}
+            className="w-full sm:w-auto"
+          >
+            {ladderExpanded ? (
+              <>
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                <span>Hide all 9 ranks</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                <span>View all 9 ranks</span>
+              </>
+            )}
+          </Button>
+        </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {DIVISION_GROUPS.map((group) => (
-            <div key={group.division} className="min-w-0 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold">
-                <RankIcon tier={`${group.division} 1` as RankTier} className="h-4 w-4" />
-                <span className={group.headingColor}>{group.division} Division</span>
+        {/* Compact Current → Next Summary */}
+        <div className="rounded-er-md border border-er-brand-border bg-er-surface-alt p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-er-md border ${getDivisionIconSurface(
+                  gamification.rankTier
+                )}`}
+              >
+                <RankIcon tier={gamification.rankTier} className="h-5 w-5" />
               </div>
-
-              <div className="divide-y divide-er-divider overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt">
-                {group.tiers.map((item) => {
-                  const tierIdx = RANK_TIERS.findIndex((t) => t.tier === item.tier);
-                  const isCurrent = item.tier === gamification.rankTier;
-                  const isUnlocked =
-                    currentTierIndex >= 0 && tierIdx < currentTierIndex;
-
-                  return (
-                    <div
-                      key={item.tier}
-                      className={`px-3.5 py-2.5 transition-colors ${
-                        isCurrent
-                          ? 'bg-er-brand-soft'
-                          : isUnlocked
-                            ? 'bg-er-surface'
-                            : 'bg-er-surface-alt opacity-85'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className={`text-sm font-semibold whitespace-nowrap ${
-                              isCurrent
-                                ? 'text-er-brand-soft-fg'
-                                : isUnlocked
-                                  ? 'text-er-primary'
-                                  : 'text-er-secondary'
-                            }`}
-                          >
-                            {item.tier}
-                          </span>
-                          {isCurrent ? (
-                            <StatusBadge tone="brand">Current</StatusBadge>
-                          ) : isUnlocked ? (
-                            <StatusBadge
-                              tone="success"
-                              icon={<Check className="h-3 w-3" />}
-                            >
-                              Unlocked
-                            </StatusBadge>
-                          ) : (
-                            <Lock
-                              className="h-3 w-3 shrink-0 text-er-disabled"
-                              aria-label="Locked tier"
-                            />
-                          )}
-                        </div>
-
-                        <span className="font-mono text-xs font-bold tabular-nums text-er-primary whitespace-nowrap">
-                          {item.promoteThreshold !== null
-                            ? `${item.promoteThreshold}+ pts`
-                            : `Hold ${item.retainFloor}+ pts`}
-                        </span>
-                      </div>
-
-                      <div className="er-caption mt-0.5">
-                        {item.promoteThreshold === null
-                          ? 'Top tier · No higher tier'
-                          : item.retainFloor === 0
-                            ? 'Starting tier · No demotion'
-                            : `Promote at ${item.promoteThreshold}+ · Hold at ${item.retainFloor}+ pts`}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="min-w-0">
+                <div className="er-caption">Current Rank</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-base font-bold ${getRankTextColor(gamification.rankTier)}`}>
+                    {gamification.rankTier}
+                  </span>
+                  <StatusBadge tone="brand">
+                    Tier {Math.max(1, currentTierIndex + 1)} / {RANK_TIERS.length}
+                  </StatusBadge>
+                </div>
               </div>
             </div>
-          ))}
+
+            <div className="sm:text-right">
+              <div className="er-caption">
+                {guidance.nextTier ? 'Next Rank Target' : 'Retention Target'}
+              </div>
+              <div className="font-mono text-sm font-bold tabular-nums text-er-primary">
+                {guidance.nextTier
+                  ? `${guidance.nextTier} · ${guidance.targetPoints} pts`
+                  : `Hold ${gamification.rankTier} · ${guidance.retainFloor} pts`}
+              </div>
+              <div className="er-caption tabular-nums">
+                {guidance.nextTier
+                  ? guidance.pointsToNextTier > 0
+                    ? `${guidance.pointsToNextTier} pts remaining`
+                    : 'Promotion target reached'
+                  : gamification.weeklyPoints >= guidance.retainFloor
+                    ? 'Retention floor secured'
+                    : `${Math.max(0, guidance.retainFloor - gamification.weeklyPoints)} pts to hold`}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+              <span className="font-semibold text-er-primary">
+                {gamification.weeklyPoints} / {guidance.targetPoints} pts
+              </span>
+              <span className="text-er-muted">{guidance.progressPct}%</span>
+            </div>
+            <div
+              className="h-2.5 w-full overflow-hidden rounded-full bg-er-surface-muted"
+              role="progressbar"
+              aria-valuenow={guidance.progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Progress toward next rank target"
+            >
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${getRankProgressBarColor(
+                  gamification.rankTier
+                )}`}
+                style={{ width: `${guidance.progressPct}%` }}
+              />
+            </div>
+            <div className="er-caption">
+              Hold floor: <span className="font-mono font-semibold tabular-nums text-er-secondary">{guidance.retainFloor} pts</span>
+              {guidance.demotesTo ? ` · Below floor moves to ${guidance.demotesTo}` : ' · Starting tier (no demotion)'}
+            </div>
+          </div>
         </div>
+
+        {/* Expandable Full 9-Tier Ladder */}
+        {ladderExpanded && (
+          <div
+            id="full-rank-ladder-panel"
+            className="grid grid-cols-1 gap-4 pt-1 lg:grid-cols-3"
+          >
+            {DIVISION_GROUPS.map((group) => (
+              <div key={group.division} className="min-w-0 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <RankIcon tier={`${group.division} 1` as RankTier} className="h-4 w-4" />
+                  <span className={group.headingColor}>{group.division} Division</span>
+                </div>
+
+                <div className="divide-y divide-er-divider overflow-hidden rounded-er-md border border-er-border bg-er-surface-alt">
+                  {group.tiers.map((item) => {
+                    const tierIdx = RANK_TIERS.findIndex((t) => t.tier === item.tier);
+                    const isCurrent = item.tier === gamification.rankTier;
+                    const isUnlocked =
+                      currentTierIndex >= 0 && tierIdx < currentTierIndex;
+
+                    return (
+                      <div
+                        key={item.tier}
+                        className={`px-3.5 py-2.5 transition-colors ${
+                          isCurrent
+                            ? 'bg-er-brand-soft'
+                            : isUnlocked
+                              ? 'bg-er-surface'
+                              : 'bg-er-surface-alt opacity-85'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`text-sm font-semibold whitespace-nowrap ${
+                                isCurrent
+                                  ? 'text-er-brand-soft-fg'
+                                  : isUnlocked
+                                    ? 'text-er-primary'
+                                    : 'text-er-secondary'
+                              }`}
+                            >
+                              {item.tier}
+                            </span>
+                            {isCurrent ? (
+                              <StatusBadge tone="brand">Current</StatusBadge>
+                            ) : isUnlocked ? (
+                              <StatusBadge
+                                tone="success"
+                                icon={<Check className="h-3 w-3" />}
+                              >
+                                Unlocked
+                              </StatusBadge>
+                            ) : (
+                              <Lock
+                                className="h-3 w-3 shrink-0 text-er-disabled"
+                                aria-label="Locked tier"
+                              />
+                            )}
+                          </div>
+
+                          <span className="font-mono text-xs font-bold tabular-nums text-er-primary whitespace-nowrap">
+                            {item.promoteThreshold !== null
+                              ? `${item.promoteThreshold}+ pts`
+                              : `Hold ${item.retainFloor}+ pts`}
+                          </span>
+                        </div>
+
+                        <div className="er-caption mt-0.5">
+                          {item.promoteThreshold === null
+                            ? 'Top tier · No higher tier'
+                            : item.retainFloor === 0
+                              ? 'Starting tier · No demotion'
+                              : `Promote at ${item.promoteThreshold}+ · Hold at ${item.retainFloor}+ pts`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
+        </>
+      )}
     </div>
   );
 }

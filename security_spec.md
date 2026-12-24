@@ -21,3 +21,23 @@
 10. **String Overflow**: User `u1` updates `title` to a 5,000-character string (`> 80`) or `displayName > 40`.
 11. **Unbounded Route Array**: User `u1` writes `route` with 10,000 entries (`> 5000`) or invalid element types.
 12. **Orphaned Subcollection Write**: User `u1` writes `/users/u1/runs/run_1` or `/users/u1/adClaims/ad_1` without parent `/users/u1` existing or being created atomically.
+
+## 3. Phase 3 — Public Athlete Profiles, Community & Custom Workouts Invariants
+1. **Default Private**: `athletePrivacy.isPublic` and `athletePrivacy.optInLeaderboard` default to `false` locally and in cloud sync.
+2. **No PII or GPS Exposure**: `/publicProfiles/{username}` strictly forbids `email`, `phone`, `route`, `lat`, `lng`, `homeLocation`, or precise timestamps via `hasOnly(...)`. Internal `ownerId` and `lastFollowEventId`/`lastFollowingEventId` are stripped in `src/utils/communityCloud.ts` before returning models to the UI.
+3. **Unique Username Reservations**: `/usernames/{username}` requires lowercase `^[a-z0-9_]{3,20}$`, disallows `list` (preventing enumeration), disallows `update`, requires atomic `existsAfter(/publicProfiles/{username})`, and allows `delete` only by `ownerId`.
+4. **Public Profile Access Control**: `/publicProfiles/{username}` `list` strictly enforces `resource.data.isPublic == true`. `get` permits only public profiles or the owner. Owner profile updates cannot mutate `followerCount`, `followingCount`, `ownerId`, `username`, or `createdAt`.
+5. **Follow Integrity & Consistency**: `/follows/{followId}` uses deterministic ID `{followerUsername}__{targetUsername}` (blocking duplicates) and forbids `followerUsername == targetUsername` (blocking self-follows). `create` requires target `isPublic == true` and atomically increments both `followerCount` and `followingCount` by `+1`. `update` is denied. `delete` requires `followerOwnerId == request.auth.uid` and atomically decrements both counts by `-1` (allowing orphan cleanup if a profile was deleted).
+6. **Leaderboard Opt-In**: `/leaderboard/{userId}` keeps existing rules intact and adds optional `optedIn` bool so the Phase 3 Community Leaderboard strictly queries real opted-in runners only (zero bots).
+7. **Custom Workouts**: `/users/{userId}/customWorkouts/{workoutId}` is strictly owner-only CRUD with bounded numeric ranges, immutable `id`/`ownerId`/`createdAt`, and parent `/users/{userId}` existence checks.
+
+## 4. Phase 3 Adversarial Payloads (Expected: PERMISSION_DENIED)
+1. **Self-Follow**: User creates `/follows/alice__alice`.
+2. **Duplicate Follow / Forged Count**: User creates `/follows/alice__bob` without updating both profile counters by `+1`, or directly writes `followerCount: 999` on `/publicProfiles/bob`.
+3. **Private Profile Read/List**: User `u2` reads `/publicProfiles/private_user` or lists `/publicProfiles` without `where('isPublic', '==', true)`.
+4. **Cross-User Profile Tamper**: User `u2` modifies `displayName`, `bio`, or `stats` on `/publicProfiles/u1_handle`.
+5. **Username Hijack / Enumeration**: User `u2` deletes `/usernames/u1_handle` or runs `list` on `/usernames`.
+6. **PII Injection into Public Profile**: User `u1` adds `email`, `phone`, or `route` to `/publicProfiles/u1_handle`.
+7. **Cross-User Custom Workout Write**: User `u2` writes or reads `/users/u1/customWorkouts/wk_1`.
+8. **Workout Bounds Poisoning**: User `u1` writes `rounds: 999` or `workValue: 99999` to `/users/u1/customWorkouts/wk_1`.
+

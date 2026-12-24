@@ -11,6 +11,7 @@ import {
   RunRecord,
   SignalQuality,
   SplitRecord,
+  WeekDayKey,
   WeeklySchedule,
 } from './types/run';
 import {
@@ -51,6 +52,7 @@ import {
   ClassifiedSyncError,
   classifySyncError,
   clearAuthSessionHint,
+  clearCloudWeeklySchedule,
   deleteCloudCoachPlan,
   deleteCloudRun,
   fetchCloudCoachPlans,
@@ -76,17 +78,50 @@ import {
   updateCloudRunMetrics,
   updateCloudRunTitle,
 } from './utils/cloudSync';
-import type { CoachTrainingPlan } from './types/coach';
+import type { CoachSessionStatus, CoachTrainingPlan } from './types/coach';
 import {
   computeCoachPlanProgress,
-  loadCoachPlans,
-  saveCoachPlans,
+  loadCoachChatHistory,
+  saveCoachChatHistory,
 } from './utils/coachStorage';
+import { isPlaceholderWeeklySchedule } from './utils/weeklySchedule';
 import {
-  getTodayScheduleDay,
-  loadWeeklySchedule,
-  saveWeeklySchedule,
-} from './utils/weeklySchedule';
+  activatePlanWeek,
+  applyProfileScheduleEdit,
+  approveAndActivateCoachPlan,
+  deletePlanFromUnifiedState,
+  loadUnifiedScheduleState,
+  persistUnifiedScheduleState,
+  reconcileUnifiedSchedule,
+  setWorkoutCompletionInUnifiedState,
+  type UnifiedScheduleState,
+  updatePlanInUnifiedState,
+} from './utils/unifiedSchedule';
+import { useLocalDateKey } from './hooks/useLocalDateKey';
+import type { AthletePrivacySettings, CustomWorkout } from './types/community';
+import {
+  loadLocalAthletePrivacy,
+  saveLocalAthletePrivacy,
+} from './utils/community';
+import {
+  deleteCloudCustomWorkout,
+  fetchCloudCustomWorkouts,
+  fetchMyAthletePrivacy,
+  saveAthletePrivacyAndPublicProfile,
+  saveCloudCustomWorkout,
+} from './utils/communityCloud';
+import {
+  customWorkoutToGoalConfig,
+  customWorkoutToScheduleDay,
+  loadLocalCustomWorkouts,
+  saveLocalCustomWorkouts,
+} from './utils/workoutBuilder';
+import { createDefaultScheduleDays } from './utils/weeklySchedule';
+import {
+  applyBackupRestore,
+  type BackupRestoreSelection,
+  type ParsedExactRunBackup,
+} from './utils/backupRestore';
 import type { SyncNotice } from './components/CloudSyncStrip';
 import {
   computeRunIntegritySeal,
@@ -126,6 +161,7 @@ import {
 import { computeInterpolatedSplitMark } from './utils/splits';
 import {
   getNextSecondTickDelayMs,
+  isValidAutoPauseResume,
   sanitizeAltitude,
   sanitizeDopplerSpeed,
   sanitizeHeading,
@@ -150,6 +186,7 @@ import {
   recoverRunsFromIndexedDBIfNeeded,
   removeSyncOp,
   removeSyncOpsForRun,
+  replaceRunHistory,
   saveRunRecord,
   updateRunMetrics,
   updateRunsSyncStatus,
@@ -213,13 +250,27 @@ export default function App() {
   );
   const [selectedRun, setSelectedRun] = useState<RunRecord | null>(null);
   const [profile, setProfile] = useState<RunnerProfile>(() => loadRunnerProfile());
-  const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>(() =>
-    loadWeeklySchedule()
+  const todayDateKey = useLocalDateKey();
+  const [scheduleState, setScheduleState] = useState<UnifiedScheduleState>(
+    () => loadUnifiedScheduleState(null).state
   );
-  const [coachPlans, setCoachPlans] = useState<CoachTrainingPlan[]>(() =>
-    loadCoachPlans(null)
+  const weeklySchedule = scheduleState.activeSchedule;
+  const coachPlans = scheduleState.plans;
+  const activePlan = useMemo(
+    () =>
+      scheduleState.activePlanId
+        ? scheduleState.plans.find((p) => p.id === scheduleState.activePlanId) ?? null
+        : null,
+    [scheduleState.activePlanId, scheduleState.plans]
   );
   const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
+  const [athletePrivacy, setAthletePrivacy] = useState<AthletePrivacySettings>(() =>
+    loadLocalAthletePrivacy(null, 'Runner')
+  );
+  const [isSavingPrivacy, setIsSavingPrivacy] = useState(false);
+  const [customWorkouts, setCustomWorkouts] = useState<CustomWorkout[]>(() =>
+    loadLocalCustomWorkouts(null)
+  );
 
   // Pre-run & live GPS telemetry state
   const [goalConfig, setGoalConfig] = useState<RunGoalConfig>(() =>
@@ -452,8 +503,7 @@ export default function App() {
   const splitBannerTimerRef = useRef<number | null>(null);
   const userRef = useRef<User | null>(null);
   const profileRef = useRef<RunnerProfile>(profile);
-  const weeklyScheduleRef = useRef<WeeklySchedule>(weeklySchedule);
-  const coachPlansRef = useRef<CoachTrainingPlan[]>(coachPlans);
+  const scheduleStateRef = useRef<UnifiedScheduleState>(scheduleState);
   const lastAutoRestoredUidRef = useRef<string | null>(null);
   const startupAuthResolvedRef = useRef(false);
   const pendingCloudSyncRef = useRef(false);
@@ -550,18 +600,15 @@ export default function App() {
   }, [profile]);
 
   useEffect(() => {
-    weeklyScheduleRef.current = weeklySchedule;
-  }, [weeklySchedule]);
+    scheduleStateRef.current = scheduleState;
+  }, [scheduleState]);
 
+  // Keep unified schedule & training plans strictly isolated per account (or guest scope)
   useEffect(() => {
-    coachPlansRef.current = coachPlans;
-  }, [coachPlans]);
-
-  // Keep coach training plans strictly isolated per account (or guest scope)
-  useEffect(() => {
-    const scopedPlans = loadCoachPlans(user?.uid ?? null);
-    setCoachPlans(scopedPlans);
-    coachPlansRef.current = scopedPlans;
+    const uid = user?.uid ?? null;
+    const { state: scopedState } = loadUnifiedScheduleState(uid);
+    setScheduleState(scopedState);
+    scheduleStateRef.current = scopedState;
   }, [user?.uid]);
 
   // Recover mirrored run history from IndexedDB if localStorage cache was cleared
@@ -610,13 +657,20 @@ export default function App() {
 
   const handleExportSyncBackup = useCallback(() => {
     try {
+      const activeUid = userRef.current?.uid ?? null;
       const payload = {
         exportedAtIso: new Date().toISOString(),
         app: 'ExactRun',
-        uid: userRef.current?.uid ?? null,
+        schemaVersion: 2,
+        uid: activeUid,
         pendingQueue: loadPendingSyncOps(),
         runs: loadRunHistory(),
         profile: profileRef.current,
+        weeklySchedule: scheduleStateRef.current.activeSchedule,
+        coachPlans: scheduleStateRef.current.plans,
+        coachChatHistory: loadCoachChatHistory(activeUid),
+        customWorkouts: loadLocalCustomWorkouts(activeUid),
+        athletePrivacy: loadLocalAthletePrivacy(activeUid, 'Runner'),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: 'application/json',
@@ -635,6 +689,84 @@ export default function App() {
       showSyncNotice({ tone: 'error', message: 'Could not export backup file.' });
     }
   }, [showSyncNotice]);
+
+  const handleRestoreBackup = useCallback(
+    (backup: ParsedExactRunBackup, selection: BackupRestoreSelection) => {
+      try {
+        const activeUid = userRef.current?.uid ?? null;
+        const currentRuns = loadRunHistory();
+        const currentPrivacy = loadLocalAthletePrivacy(
+          activeUid,
+          userRef.current?.displayName || 'Runner'
+        );
+        const currentWorkouts = loadLocalCustomWorkouts(activeUid);
+        const currentChat = loadCoachChatHistory(activeUid);
+
+        const result = applyBackupRestore(
+          backup,
+          selection,
+          {
+            runs: currentRuns,
+            profile: profileRef.current,
+            coachPlans: scheduleStateRef.current.plans,
+            weeklySchedule: scheduleStateRef.current.activeSchedule,
+            customWorkouts: currentWorkouts,
+            coachChatHistory: currentChat,
+            athletePrivacy: currentPrivacy,
+          },
+          activeUid
+        );
+
+        if (selection.restoreRuns && (result.addedRuns > 0 || result.updatedRuns > 0)) {
+          const persistedRuns = replaceRunHistory(result.runs);
+          setRuns(persistedRuns);
+          const { state: nextGamification } = reconcileGamificationFromRuns(persistedRuns);
+          setGamification(nextGamification);
+          refreshSyncQueueCounts(persistedRuns);
+        }
+
+        if (result.restoredProfile) {
+          const savedProfile = saveRunnerProfile(result.profile);
+          setProfile(savedProfile);
+          profileRef.current = savedProfile;
+        }
+
+        if (result.restoredSchedule) {
+          const reconciled = reconcileUnifiedSchedule(result.coachPlans, result.weeklySchedule);
+          const persistedSchedule = persistUnifiedScheduleState(activeUid, reconciled);
+          setScheduleState(persistedSchedule);
+          scheduleStateRef.current = persistedSchedule;
+        }
+
+        if (
+          selection.restoreCustomWorkouts &&
+          (result.addedWorkouts > 0 || result.updatedWorkouts > 0)
+        ) {
+          setCustomWorkouts(saveLocalCustomWorkouts(activeUid, result.customWorkouts));
+        }
+
+        if (result.restoredChat) {
+          saveCoachChatHistory(activeUid, result.coachChatHistory);
+        }
+
+        if (result.restoredPrivacy) {
+          setAthletePrivacy(saveLocalAthletePrivacy(activeUid, result.athletePrivacy));
+        }
+
+        showSyncNotice({
+          tone: 'success',
+          message: `Backup merged: +${result.addedRuns} runs, +${result.addedPlans} plans, +${result.addedWorkouts} workouts`,
+        });
+      } catch (err) {
+        console.error('[ExactRun Sync] Failed to restore backup:', err);
+        showSyncNotice({
+          tone: 'error',
+          message: 'Could not restore backup file. Existing local data was kept safe.',
+        });
+      }
+    },
+    [refreshSyncQueueCounts, showSyncNotice]
+  );
 
   const handleDiscardFailedSyncItems = useCallback(() => {
     const { discardedOps, remainingOps } = discardQuarantinedSyncOps();
@@ -930,40 +1062,37 @@ export default function App() {
         }
 
         try {
-          const cloudSchedule = await retryTransient(() =>
-            fetchCloudWeeklySchedule(activeUser.uid)
-          );
-          const localSchedule = weeklyScheduleRef.current;
-          const cloudMs = cloudSchedule
+          const [cloudScheduleRaw, cloudPlans] = await Promise.all([
+            retryTransient(() => fetchCloudWeeklySchedule(activeUser.uid)),
+            retryTransient(() => fetchCloudCoachPlans(activeUser.uid)),
+          ]);
+          const cloudSchedule =
+            cloudScheduleRaw && !isPlaceholderWeeklySchedule(cloudScheduleRaw)
+              ? cloudScheduleRaw
+              : null;
+          const { state: localScopedState } = loadUnifiedScheduleState(activeUser.uid);
+          const mergedPlans = mergeCoachPlans(localScopedState.plans, cloudPlans);
+
+          const localSchedMs = localScopedState.activeSchedule
+            ? new Date(localScopedState.activeSchedule.updatedAtIso).getTime() || 0
+            : 0;
+          const cloudSchedMs = cloudSchedule
             ? new Date(cloudSchedule.updatedAtIso).getTime() || 0
             : 0;
-          const localMs = new Date(localSchedule.updatedAtIso).getTime() || 0;
-          if (cloudSchedule && cloudMs >= localMs) {
-            const savedSchedule = saveWeeklySchedule(cloudSchedule);
-            setWeeklySchedule(savedSchedule);
-          } else {
-            await retryTransient(() =>
-              syncWeeklyScheduleToCloud(activeUser.uid, localSchedule)
-            );
-          }
-        } catch (schedErr) {
-          const classified = classifySyncError(schedErr);
-          console.warn('[ExactRun Sync] Weekly schedule sync failed:', classified.detail);
-        }
+          const winningSchedule =
+            cloudSchedule && cloudSchedMs >= localSchedMs
+              ? cloudSchedule
+              : localScopedState.activeSchedule ?? cloudSchedule;
 
-        try {
-          const cloudPlans = await retryTransient(() =>
-            fetchCloudCoachPlans(activeUser.uid)
-          );
-          const localPlans = loadCoachPlans(activeUser.uid);
-          const mergedPlans = mergeCoachPlans(localPlans, cloudPlans);
-          const savedPlans = saveCoachPlans(activeUser.uid, mergedPlans);
-          setCoachPlans(savedPlans);
-          coachPlansRef.current = savedPlans;
-          const cloudMap = new Map(cloudPlans.map((p) => [p.id, p]));
-          for (const plan of savedPlans) {
+          const reconciled = reconcileUnifiedSchedule(mergedPlans, winningSchedule);
+          const persisted = persistUnifiedScheduleState(activeUser.uid, reconciled);
+          setScheduleState(persisted);
+          scheduleStateRef.current = persisted;
+
+          const cloudPlanMap = new Map(cloudPlans.map((p) => [p.id, p]));
+          for (const plan of persisted.plans) {
             if (plan.status !== 'approved') continue;
-            const cloudMatch = cloudMap.get(plan.id);
+            const cloudMatch = cloudPlanMap.get(plan.id);
             const cloudMs = cloudMatch
               ? new Date(cloudMatch.updatedAtIso).getTime() || 0
               : 0;
@@ -974,9 +1103,24 @@ export default function App() {
               );
             }
           }
-        } catch (coachErr) {
-          const classified = classifySyncError(coachErr);
-          console.warn('[ExactRun Sync] Coach plans sync failed:', classified.detail);
+
+          if (persisted.activeSchedule) {
+            const persistedMs =
+              new Date(persisted.activeSchedule.updatedAtIso).getTime() || 0;
+            const cloudNeedsScheduleUpdate =
+              !cloudSchedule ||
+              persistedMs > cloudSchedMs ||
+              cloudSchedule.sourcePlanId !== persisted.activeSchedule.sourcePlanId ||
+              cloudSchedule.sourceWeekNumber !== persisted.activeSchedule.sourceWeekNumber;
+            if (cloudNeedsScheduleUpdate) {
+              await retryTransient(() =>
+                syncWeeklyScheduleToCloud(activeUser.uid, persisted.activeSchedule!)
+              );
+            }
+          }
+        } catch (scheduleSyncErr) {
+          const classified = classifySyncError(scheduleSyncErr);
+          console.warn('[ExactRun Sync] Unified schedule sync failed:', classified.detail);
         }
 
         lastAutoRestoredUidRef.current = activeUser.uid;
@@ -1083,6 +1227,9 @@ export default function App() {
       setAuthReady(true);
       setAuthError(null);
       saveAuthSessionHint(nextUser.uid);
+      const fallbackName = nextUser.displayName || 'Runner';
+      setAthletePrivacy(loadLocalAthletePrivacy(nextUser.uid, fallbackName));
+      setCustomWorkouts(loadLocalCustomWorkouts(nextUser.uid));
 
       if (
         lastAutoRestoredUidRef.current !== nextUser.uid ||
@@ -1097,6 +1244,29 @@ export default function App() {
 
       if (nextUser) {
         applySignedInUser(nextUser);
+        const fallbackName = nextUser.displayName || 'Runner';
+        setAthletePrivacy(loadLocalAthletePrivacy(nextUser.uid, fallbackName));
+        setCustomWorkouts(loadLocalCustomWorkouts(nextUser.uid));
+        void fetchMyAthletePrivacy(nextUser.uid).then((cloudPrivacy) => {
+          if (active && cloudPrivacy) {
+            setAthletePrivacy(saveLocalAthletePrivacy(nextUser.uid, cloudPrivacy));
+          }
+        });
+        void fetchCloudCustomWorkouts(nextUser.uid).then((cloudWorkouts) => {
+          if (active && cloudWorkouts.length > 0) {
+            setCustomWorkouts((prev) => {
+              const map = new Map<string, CustomWorkout>();
+              for (const w of prev) map.set(w.id, w);
+              for (const w of cloudWorkouts) {
+                const existing = map.get(w.id);
+                if (!existing || new Date(w.updatedAtIso).getTime() >= new Date(existing.updatedAtIso).getTime()) {
+                  map.set(w.id, w);
+                }
+              }
+              return saveLocalCustomWorkouts(nextUser.uid, Array.from(map.values()));
+            });
+          }
+        });
         return;
       }
 
@@ -1108,6 +1278,8 @@ export default function App() {
       setUser(null);
       userRef.current = null;
       setAuthReady(true);
+      setAthletePrivacy(loadLocalAthletePrivacy(null, 'Runner'));
+      setCustomWorkouts(loadLocalCustomWorkouts(null));
       lastAutoRestoredUidRef.current = null;
       pendingCloudSyncRef.current = false;
       clearAuthSessionHint();
@@ -1125,6 +1297,8 @@ export default function App() {
       setUser(null);
       userRef.current = null;
       setAuthReady(true);
+      setAthletePrivacy(loadLocalAthletePrivacy(null, 'Runner'));
+      setCustomWorkouts(loadLocalCustomWorkouts(null));
       lastAutoRestoredUidRef.current = null;
       pendingCloudSyncRef.current = false;
       clearAuthSessionHint();
@@ -1508,7 +1682,16 @@ export default function App() {
           );
           if (distFromAnchor >= 6.5) {
             const candidate = autoPauseCandidateRef.current;
-            let confirmedResume = distFromAnchor >= 11 && reading.accuracy <= 12;
+            const dtAnchorSec =
+              reading.timestamp > anchor.timestamp
+                ? (reading.timestamp - anchor.timestamp) / 1000
+                : null;
+            let confirmedResume = isValidAutoPauseResume({
+              distFromAnchorM: distFromAnchor,
+              accuracyM: reading.accuracy,
+              dtAnchorSec,
+              dopplerSpeedMps: reading.speed ?? null,
+            });
             if (!confirmedResume && candidate) {
               const dtCand = (reading.timestamp - candidate.timestamp) / 1000;
               if (dtCand >= 0.8 && dtCand <= 12) {
@@ -1906,12 +2089,15 @@ export default function App() {
         }
       );
 
-      // Restart stalled watchPosition with progressive backoff (15s -> 30s -> 60s)
+      // Restart stalled watchPosition with progressive backoff (15s -> 30s -> 60s).
+      // Only escalate backoff on watchdog stall cycles, not routine foreground unlock wakeups.
       if (shouldRestart) {
-        watchdogBackoffStepRef.current = Math.min(
-          WATCHDOG_BACKOFF_STEPS_MS.length - 1,
-          watchdogBackoffStepRef.current + 1
-        );
+        if (reason === 'watchdog') {
+          watchdogBackoffStepRef.current = Math.min(
+            WATCHDOG_BACKOFF_STEPS_MS.length - 1,
+            watchdogBackoffStepRef.current + 1
+          );
+        }
         if (
           screenRef.current === 'live' &&
           !isPausedRef.current &&
@@ -2849,18 +3035,58 @@ export default function App() {
     }
   };
 
-  const handleSaveWeeklySchedule = (nextSchedule: WeeklySchedule) => {
-    const saved = saveWeeklySchedule(nextSchedule);
-    setWeeklySchedule(saved);
-    weeklyScheduleRef.current = saved;
-    if (userRef.current) {
-      const uid = userRef.current.uid;
-      void retryTransient(() => syncWeeklyScheduleToCloud(uid, saved)).catch((err) => {
-        const classified = classifySyncError(err);
-        console.warn('[ExactRun Sync] Weekly schedule save sync failed:', classified.detail);
-      });
-    }
-  };
+  const commitUnifiedSchedule = useCallback(
+    (
+      nextState: UnifiedScheduleState,
+      options?: {
+        syncPlan?: CoachTrainingPlan | null;
+        deletePlanId?: string | null;
+        clearCloudSchedule?: boolean;
+      }
+    ) => {
+      const uid = userRef.current?.uid ?? null;
+      const persisted = persistUnifiedScheduleState(uid, nextState);
+      setScheduleState(persisted);
+      scheduleStateRef.current = persisted;
+
+      if (!uid) return;
+
+      if (options?.deletePlanId) {
+        void retryTransient(() => deleteCloudCoachPlan(uid, options.deletePlanId!)).catch((err) => {
+          console.warn('[ExactRun Sync] Coach plan delete sync failed:', classifySyncError(err).detail);
+        });
+      }
+
+      if (options?.syncPlan && options.syncPlan.status === 'approved') {
+        void retryTransient(() => syncCoachPlanToCloud(uid, options.syncPlan!)).catch((err) => {
+          console.warn('[ExactRun Sync] Coach plan sync failed:', classifySyncError(err).detail);
+        });
+      }
+
+      if (persisted.activeSchedule) {
+        const scheduleToSync = persisted.activeSchedule;
+        void retryTransient(() => syncWeeklyScheduleToCloud(uid, scheduleToSync)).catch((err) => {
+          console.warn('[ExactRun Sync] Weekly schedule sync failed:', classifySyncError(err).detail);
+        });
+      } else if (options?.clearCloudSchedule) {
+        void retryTransient(() => clearCloudWeeklySchedule(uid)).catch((err) => {
+          console.warn('[ExactRun Sync] Weekly schedule clear sync failed:', classifySyncError(err).detail);
+        });
+      }
+    },
+    []
+  );
+
+  const handleSaveWeeklySchedule = useCallback(
+    (nextSchedule: WeeklySchedule) => {
+      const { nextState, changedPlan } = applyProfileScheduleEdit(
+        scheduleStateRef.current,
+        nextSchedule
+      );
+      commitUnifiedSchedule(nextState, { syncPlan: changedPlan });
+    },
+    [commitUnifiedSchedule]
+  );
 
   const handleOpenWeeklySchedule = useCallback(() => {
     setScreen('profile');
@@ -2871,61 +3097,187 @@ export default function App() {
     }, 120);
   }, []);
 
-  const handleSaveCoachPlan = useCallback((plan: CoachTrainingPlan) => {
-    const scopeUid = userRef.current?.uid ?? null;
-    const next = saveCoachPlans(scopeUid, [
-      plan,
-      ...coachPlansRef.current.filter((p) => p.id !== plan.id),
-    ]);
-    setCoachPlans(next);
-    coachPlansRef.current = next;
-    if (scopeUid && plan.status === 'approved') {
-      void retryTransient(() => syncCoachPlanToCloud(scopeUid, plan)).catch((err) => {
-        console.warn('[ExactRun Sync] Coach plan create sync failed:', classifySyncError(err).detail);
+  const handleOpenPrivacySettings = useCallback(() => {
+    setScreen('profile');
+    window.setTimeout(() => {
+      document
+        .getElementById('athlete-privacy-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  }, []);
+
+  const handleSaveAthletePrivacy = useCallback(
+    async (next: AthletePrivacySettings) => {
+      const uid = userRef.current?.uid ?? null;
+      setIsSavingPrivacy(true);
+      try {
+        if (uid) {
+          const saved = await saveAthletePrivacyAndPublicProfile({
+            uid,
+            settings: next,
+            previousUsername: athletePrivacy.username,
+            runs,
+            personalBests: computePersonalBests(runs).summary,
+            gamification,
+            referenceDateKey: todayDateKey,
+          });
+          setAthletePrivacy(saveLocalAthletePrivacy(uid, saved));
+        } else {
+          setAthletePrivacy(saveLocalAthletePrivacy(null, next));
+        }
+      } finally {
+        setIsSavingPrivacy(false);
+      }
+    },
+    [athletePrivacy.username, runs, gamification, todayDateKey]
+  );
+
+  const handleSaveCustomWorkout = useCallback((workout: CustomWorkout) => {
+    const uid = userRef.current?.uid ?? null;
+    setCustomWorkouts((prev) => {
+      const next = [workout, ...prev.filter((w) => w.id !== workout.id)];
+      return saveLocalCustomWorkouts(uid, next);
+    });
+    if (uid) {
+      void saveCloudCustomWorkout(uid, workout).catch((err) => {
+        console.warn('Could not sync custom workout to cloud:', err);
       });
     }
   }, []);
 
-  const handleUpdateCoachPlan = useCallback((plan: CoachTrainingPlan) => {
-    const scopeUid = userRef.current?.uid ?? null;
-    const next = saveCoachPlans(
-      scopeUid,
-      coachPlansRef.current.map((p) => (p.id === plan.id ? plan : p))
+  const handleDeleteCustomWorkout = useCallback((workoutId: string) => {
+    const uid = userRef.current?.uid ?? null;
+    setCustomWorkouts((prev) =>
+      saveLocalCustomWorkouts(
+        uid,
+        prev.filter((w) => w.id !== workoutId)
+      )
     );
-    setCoachPlans(next);
-    coachPlansRef.current = next;
-    if (scopeUid && plan.status === 'approved') {
-      void retryTransient(() => syncCoachPlanToCloud(scopeUid, plan)).catch((err) => {
-        console.warn('[ExactRun Sync] Coach plan update sync failed:', classifySyncError(err).detail);
+    if (uid) {
+      void deleteCloudCustomWorkout(uid, workoutId).catch((err) => {
+        console.warn('Could not delete custom workout from cloud:', err);
       });
     }
   }, []);
 
-  const handleDeleteCoachPlan = useCallback((planId: string) => {
-    const scopeUid = userRef.current?.uid ?? null;
-    const next = saveCoachPlans(
-      scopeUid,
-      coachPlansRef.current.filter((p) => p.id !== planId)
-    );
-    setCoachPlans(next);
-    coachPlansRef.current = next;
-    if (scopeUid) {
-      void retryTransient(() => deleteCloudCoachPlan(scopeUid, planId)).catch((err) => {
-        console.warn('[ExactRun Sync] Coach plan delete sync failed:', classifySyncError(err).detail);
-      });
-    }
+  const handleStartCustomWorkout = useCallback((workout: CustomWorkout) => {
+    const nextGoal = customWorkoutToGoalConfig(workout);
+    setGoalConfig(nextGoal);
+    saveGoalConfig(nextGoal);
+    setScreen('calibration');
   }, []);
+
+  const handleConfirmWorkoutScheduleDay = useCallback(
+    (workout: CustomWorkout, day: WeekDayKey) => {
+      const currentSchedule: WeeklySchedule = scheduleStateRef.current.activeSchedule ?? {
+        days: createDefaultScheduleDays(),
+        updatedAtIso: new Date().toISOString(),
+      };
+      const updatedDay = customWorkoutToScheduleDay(workout, day, profile.age);
+      const nextSchedule: WeeklySchedule = {
+        ...currentSchedule,
+        days: currentSchedule.days.map((d) => (d.day === day ? updatedDay : d)),
+        updatedAtIso: new Date().toISOString(),
+      };
+      handleSaveWeeklySchedule(nextSchedule);
+    },
+    [profile.age, handleSaveWeeklySchedule]
+  );
+
+  const handleSaveCoachPlan = useCallback(
+    (plan: CoachTrainingPlan, options?: { activate?: boolean }) => {
+      const current = scheduleStateRef.current;
+      const shouldActivate =
+        options?.activate !== undefined
+          ? options.activate
+          : !current.activePlanId || current.activePlanId === plan.id;
+
+      if (shouldActivate) {
+        const { nextState, approvedPlan } = approveAndActivateCoachPlan(current, plan, 1);
+        commitUnifiedSchedule(nextState, { syncPlan: approvedPlan });
+      } else {
+        const approvedPlan: CoachTrainingPlan = {
+          ...plan,
+          status: 'approved',
+          updatedAtIso: plan.updatedAtIso || new Date().toISOString(),
+        };
+        const { nextState, savedPlan } = updatePlanInUnifiedState(current, approvedPlan);
+        commitUnifiedSchedule(nextState, { syncPlan: savedPlan });
+      }
+    },
+    [commitUnifiedSchedule]
+  );
+
+  const handleUpdateCoachPlan = useCallback(
+    (plan: CoachTrainingPlan) => {
+      const { nextState, savedPlan } = updatePlanInUnifiedState(
+        scheduleStateRef.current,
+        plan
+      );
+      commitUnifiedSchedule(nextState, { syncPlan: savedPlan });
+    },
+    [commitUnifiedSchedule]
+  );
+
+  const handleDeleteCoachPlan = useCallback(
+    (planId: string) => {
+      const { nextState, deletedActivePlan, promotedPlan } =
+        deletePlanFromUnifiedState(scheduleStateRef.current, planId);
+      commitUnifiedSchedule(nextState, {
+        deletePlanId: planId,
+        syncPlan: promotedPlan,
+        clearCloudSchedule: deletedActivePlan && !promotedPlan,
+      });
+    },
+    [commitUnifiedSchedule]
+  );
+
+  const handleActivatePlanWeek = useCallback(
+    (planId: string, weekNumber: number) => {
+      const nextState = activatePlanWeek(
+        scheduleStateRef.current,
+        planId,
+        weekNumber
+      );
+      const targetPlan = nextState.plans.find((p) => p.id === planId) ?? null;
+      commitUnifiedSchedule(nextState, { syncPlan: targetPlan });
+    },
+    [commitUnifiedSchedule]
+  );
+
+  const handleToggleWorkoutCompletion = useCallback(
+    (params: {
+      day: WeekDayKey;
+      sessionId?: string | null;
+      dateKey: string;
+      nextStatus: CoachSessionStatus;
+    }) => {
+      const { nextState, changedPlan } = setWorkoutCompletionInUnifiedState(
+        scheduleStateRef.current,
+        {
+          day: params.day,
+          sessionId: params.sessionId,
+          dateKey: params.dateKey,
+          status: params.nextStatus,
+        }
+      );
+      if (changedPlan) {
+        commitUnifiedSchedule(nextState, { syncPlan: changedPlan });
+      }
+    },
+    [commitUnifiedSchedule]
+  );
 
   const activeCoachPlanSummary = useMemo(() => {
-    const firstApproved = coachPlans.find((p) => p.status === 'approved');
-    if (!firstApproved) return null;
-    const prog = computeCoachPlanProgress(firstApproved);
+    const target = activePlan ?? coachPlans.find((p) => p.status === 'approved') ?? null;
+    if (!target) return null;
+    const prog = computeCoachPlanProgress(target);
     return {
-      title: firstApproved.title,
+      title: target.title,
       completedCount: prog.completedCount,
       activeSessions: prog.activeSessions,
     };
-  }, [coachPlans]);
+  }, [activePlan, coachPlans]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -3263,9 +3615,13 @@ export default function App() {
         gamification={gamification}
         plans={coachPlans}
         weeklySchedule={weeklySchedule}
+        activePlanId={scheduleState.activePlanId}
+        activeWeekNumber={scheduleState.activeWeekNumber}
+        todayDateKey={todayDateKey}
         onSavePlan={handleSaveCoachPlan}
         onUpdatePlan={handleUpdateCoachPlan}
         onDeletePlan={handleDeleteCoachPlan}
+        onActivatePlanWeek={handleActivatePlanWeek}
         onApplyWeeklySchedule={handleSaveWeeklySchedule}
         onOpenSchedule={handleOpenWeeklySchedule}
         onBack={() => setScreen('calibration')}
@@ -3526,7 +3882,10 @@ export default function App() {
                     onStartRun={handleRequestStartRun}
                     onRetryGps={requestInitialOrRetryGps}
                     gpsError={gpsError}
-                    todaySchedule={getTodayScheduleDay(weeklySchedule)}
+                    weeklySchedule={weeklySchedule}
+                    activePlanPeriod={activePlan?.period}
+                    todayDateKey={todayDateKey}
+                    onToggleWorkoutCompletion={handleToggleWorkoutCompletion}
                     onOpenWeeklySchedule={handleOpenWeeklySchedule}
                     onOpenCoach={() => setScreen('coach')}
                     activeCoachPlanSummary={activeCoachPlanSummary}
@@ -3564,6 +3923,8 @@ export default function App() {
                     onDeleteRun={handleDeleteRun}
                     onGoToTrack={() => setScreen('calibration')}
                     isActiveTab={isActive}
+                    currentStreak={gamification.currentStreak}
+                    todayDateKey={todayDateKey}
                   />
                 );
               }
@@ -3576,6 +3937,12 @@ export default function App() {
                       weeklyDistanceKm={weeklyDistanceKm}
                       totalDistanceKm={aggregateStats.totalDistanceKm}
                       onGoToTrack={() => setScreen('calibration')}
+                      runs={runs}
+                      personalBests={personalBestData.summary}
+                      myUsername={athletePrivacy.username}
+                      myDisplayName={athletePrivacy.displayName}
+                      todayDateKey={todayDateKey}
+                      onOpenPrivacySettings={handleOpenPrivacySettings}
                     />
                     <AdsterraBanner300x250 enabled={isActive} />
                   </>
@@ -3611,7 +3978,21 @@ export default function App() {
                   onOpenDemo={() => setShowIntro(true)}
                   isActiveTab={isActive}
                   weeklySchedule={weeklySchedule}
+                  activePlanPeriod={activePlan?.period}
+                  todayDateKey={todayDateKey}
                   onSaveWeeklySchedule={handleSaveWeeklySchedule}
+                  athletePrivacy={athletePrivacy}
+                  isSavingPrivacy={isSavingPrivacy}
+                  onSaveAthletePrivacy={handleSaveAthletePrivacy}
+                  customWorkouts={customWorkouts}
+                  onSaveCustomWorkout={handleSaveCustomWorkout}
+                  onDeleteCustomWorkout={handleDeleteCustomWorkout}
+                  onStartCustomWorkout={handleStartCustomWorkout}
+                  onConfirmWorkoutScheduleDay={handleConfirmWorkoutScheduleDay}
+                  runs={runs}
+                  coachPlans={scheduleState.plans}
+                  coachChatHistory={loadCoachChatHistory(user?.uid ?? null)}
+                  onRestoreBackup={handleRestoreBackup}
                 />
               );
             }}

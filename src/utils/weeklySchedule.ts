@@ -6,6 +6,12 @@ import {
 } from '../types/run';
 
 const WEEKLY_SCHEDULE_STORAGE_KEY = 'exactrun_weekly_schedule_v1';
+const WEEKLY_SCHEDULE_SCOPED_PREFIX = 'exactrun_weekly_schedule_v1_';
+const WEEKLY_SCHEDULE_MIGRATED_PREFIX = 'exactrun_weekly_schedule_migrated_v1_';
+
+function normalizeScheduleScope(uid: string | null | undefined): string {
+  return typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid) ? uid : 'guest';
+}
 
 export const MAX_REST_DAYS_PER_WEEK = 2;
 
@@ -378,6 +384,32 @@ export function sanitizeWeeklySchedule(raw: unknown): WeeklySchedule {
       if (dayPlanId) entry.sourcePlanId = dayPlanId;
       if (daySessionId) entry.sourceSessionId = daySessionId;
       if (weekNumber !== null) entry.weekNumber = weekNumber;
+
+      if (
+        found.status === 'upcoming' ||
+        found.status === 'completed' ||
+        found.status === 'skipped'
+      ) {
+        entry.status = found.status;
+      }
+      const completedAtIso = cleanOptionalText(found.completedAtIso, 40);
+      if (completedAtIso && !Number.isNaN(new Date(completedAtIso).getTime())) {
+        entry.completedAtIso = completedAtIso;
+      }
+      const completedDateKey = cleanOptionalText(found.completedDateKey, 10);
+      if (completedDateKey && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(completedDateKey)) {
+        entry.completedDateKey = completedDateKey;
+      }
+      if (
+        typeof found.perceivedDifficulty === 'number' &&
+        Number.isFinite(found.perceivedDifficulty) &&
+        found.perceivedDifficulty >= 1 &&
+        found.perceivedDifficulty <= 10
+      ) {
+        entry.perceivedDifficulty = Math.round(found.perceivedDifficulty);
+      }
+      const feedbackNote = cleanOptionalText(found.feedbackNote, 300);
+      if (feedbackNote) entry.feedbackNote = feedbackNote;
     }
 
     return entry;
@@ -401,6 +433,120 @@ export function sanitizeWeeklySchedule(raw: unknown): WeeklySchedule {
   if (sourcePlanTitle) result.sourcePlanTitle = sourcePlanTitle;
   if (sourceWeekNumber !== null) result.sourceWeekNumber = sourceWeekNumber;
   return result;
+}
+
+export function isPlaceholderWeeklySchedule(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return true;
+  const obj = raw as Partial<WeeklySchedule>;
+  if (!Array.isArray(obj.days) || obj.days.length !== 7) return true;
+  if (typeof obj.sourcePlanId === 'string' && obj.sourcePlanId.trim().length > 0) {
+    return false;
+  }
+  if (typeof obj.presetName === 'string' && obj.presetName.trim().length > 0) {
+    return false;
+  }
+  const hasCompletion = obj.days.some(
+    (d) => d && (d.status === 'completed' || d.status === 'skipped' || Boolean(d.completedAtIso))
+  );
+  if (hasCompletion) return false;
+
+  const hasPlanLink = obj.days.some(
+    (d) => d && typeof d.sourcePlanId === 'string' && d.sourcePlanId.trim().length > 0
+  );
+  if (hasPlanLink) return false;
+
+  const defaults = createDefaultScheduleDays();
+  const matchesDefaultDays = defaults.every((def) => {
+    const match = obj.days!.find((d) => d && d.day === def.day);
+    if (!match) return false;
+    return (
+      match.type === def.type &&
+      (match.title || '').trim() === def.title &&
+      (match.details || '').trim() === def.details
+    );
+  });
+
+  if (matchesDefaultDays) {
+    return true;
+  }
+
+  return false;
+}
+
+export function getLegacyWeeklyScheduleRaw(): WeeklySchedule | null {
+  try {
+    const raw = localStorage.getItem(WEEKLY_SCHEDULE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (isPlaceholderWeeklySchedule(parsed)) return null;
+    return sanitizeWeeklySchedule(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function isLegacyScheduleMigrated(uid: string | null | undefined): boolean {
+  const scope = normalizeScheduleScope(uid);
+  try {
+    return localStorage.getItem(`${WEEKLY_SCHEDULE_MIGRATED_PREFIX}${scope}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLegacyScheduleMigrated(uid: string | null | undefined): void {
+  const scope = normalizeScheduleScope(uid);
+  try {
+    localStorage.setItem(`${WEEKLY_SCHEDULE_MIGRATED_PREFIX}${scope}`, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadWeeklyScheduleForScope(
+  uid: string | null | undefined
+): WeeklySchedule | null {
+  const scope = normalizeScheduleScope(uid);
+  try {
+    const raw = localStorage.getItem(`${WEEKLY_SCHEDULE_SCOPED_PREFIX}${scope}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (isPlaceholderWeeklySchedule(parsed)) return null;
+    return sanitizeWeeklySchedule(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function saveWeeklyScheduleForScope(
+  uid: string | null | undefined,
+  schedule: WeeklySchedule
+): WeeklySchedule {
+  const scope = normalizeScheduleScope(uid);
+  const sanitized = sanitizeWeeklySchedule({
+    ...schedule,
+    updatedAtIso: schedule.updatedAtIso || new Date().toISOString(),
+  });
+  try {
+    localStorage.setItem(
+      `${WEEKLY_SCHEDULE_SCOPED_PREFIX}${scope}`,
+      JSON.stringify(sanitized)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+  return sanitized;
+}
+
+export function clearWeeklyScheduleForScope(uid: string | null | undefined): void {
+  const scope = normalizeScheduleScope(uid);
+  try {
+    localStorage.removeItem(`${WEEKLY_SCHEDULE_SCOPED_PREFIX}${scope}`);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function loadWeeklySchedule(): WeeklySchedule {

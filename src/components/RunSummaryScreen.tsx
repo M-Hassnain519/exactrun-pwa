@@ -4,8 +4,11 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Pencil,
+  Satellite,
   Share2,
   Trash2,
   X,
@@ -51,6 +54,7 @@ export function RunSummaryScreen({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [splitMode, setSplitMode] = useState<'500m' | '1km'>('500m');
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   useEffect(() => {
     setTitleDraft(run.title);
@@ -454,6 +458,73 @@ export function RunSummaryScreen({
           </div>
         )}
       </div>
+
+      {/* Collapsible GPS Quality & Filter Diagnostics (real recorded stats only) */}
+      {run.filterStats && run.filterStats.totalReadings > 0 && (() => {
+        const fs = run.filterStats;
+        const acceptancePct = Math.min(
+          100,
+          Math.max(0, Math.round((fs.acceptedPoints / fs.totalReadings) * 100))
+        );
+        return (
+          <div className="rounded-2xl border border-er-border bg-er-surface p-4 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics((prev) => !prev)}
+              aria-expanded={showDiagnostics}
+              className="flex w-full items-center justify-between gap-3 text-left"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-er-brand-soft text-er-brand-soft-fg">
+                  <Satellite className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-er-primary">
+                    GPS Signal Diagnostics
+                  </div>
+                  <div className="text-xs text-er-muted tabular-nums">
+                    {fs.acceptedPoints} of {fs.totalReadings} fixes accepted ({acceptancePct}%)
+                  </div>
+                </div>
+              </div>
+              {showDiagnostics ? (
+                <ChevronUp className="h-4 w-4 shrink-0 text-er-muted" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0 text-er-muted" aria-hidden="true" />
+              )}
+            </button>
+
+            {showDiagnostics && (
+              <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-er-divider pt-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-er-border bg-er-surface-alt p-3">
+                  <div className="text-[11px] font-medium text-er-muted">Accepted Fixes</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-er-brand-soft-fg">
+                    {fs.acceptedPoints}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-er-border bg-er-surface-alt p-3">
+                  <div className="text-[11px] font-medium text-er-muted">Weak Signal Skipped</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-er-primary">
+                    {fs.rejectedAccuracy}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-er-border bg-er-surface-alt p-3">
+                  <div className="text-[11px] font-medium text-er-muted">Drift Filtered</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-er-primary">
+                    {fs.rejectedMicroJump}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-er-border bg-er-surface-alt p-3">
+                  <div className="text-[11px] font-medium text-er-muted">GPS Spikes Blocked</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-er-primary">
+                    {fs.rejectedSpeedSpike}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

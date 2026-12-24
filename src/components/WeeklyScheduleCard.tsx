@@ -6,16 +6,25 @@ import {
   WeekDayKey,
   WeeklySchedule,
 } from '../types/run';
+import type { CoachPlanPeriod } from '../types/coach';
 import {
   buildWeek4PresetSchedule,
   countRestDays,
+  createDefaultScheduleDays,
   getDayMeta,
-  getTodayWeekDayKey,
   getWorkoutTypeLabel,
   MAX_REST_DAYS_PER_WEEK,
   validateWeeklySchedule,
   WORKOUT_TYPE_OPTIONS,
 } from '../utils/weeklySchedule';
+import { getLocalDateKey } from '../utils/gamification';
+import {
+  buildLocalWeekDays,
+  getDayKeyForLocalDateKey,
+  getEffectiveDayStatus,
+  PROFILE_CUSTOM_PLAN_ID,
+  WEEK_4_PRESET_PLAN_ID,
+} from '../utils/unifiedSchedule';
 import {
   BadgeTone,
   Button,
@@ -26,7 +35,9 @@ import {
 } from './ui';
 
 interface WeeklyScheduleCardProps {
-  schedule: WeeklySchedule;
+  schedule: WeeklySchedule | null;
+  activePlanPeriod?: CoachPlanPeriod;
+  todayDateKey?: string;
   onSaveSchedule: (schedule: WeeklySchedule) => void;
   isSignedIn: boolean;
 }
@@ -65,21 +76,27 @@ function hasStructuredDetails(day: ScheduleDayPlan): boolean {
 
 export function WeeklyScheduleCard({
   schedule,
+  activePlanPeriod = 'weekly',
+  todayDateKey,
   onSaveSchedule,
   isSignedIn,
 }: WeeklyScheduleCardProps) {
-  const [draftDays, setDraftDays] = useState<ScheduleDayPlan[]>(schedule.days);
+  const effectiveTodayKey = todayDateKey || getLocalDateKey();
+  const [isCreatingDraft, setIsCreatingDraft] = useState(false);
+  const [draftDays, setDraftDays] = useState<ScheduleDayPlan[]>(
+    () => schedule?.days ?? createDefaultScheduleDays()
+  );
   const [presetName, setPresetName] = useState<string | null>(
-    schedule.presetName ?? null
+    schedule?.presetName ?? null
   );
   const [sourcePlanId, setSourcePlanId] = useState<string | null>(
-    schedule.sourcePlanId ?? null
+    schedule?.sourcePlanId ?? null
   );
   const [sourcePlanTitle, setSourcePlanTitle] = useState<string | null>(
-    schedule.sourcePlanTitle ?? null
+    schedule?.sourcePlanTitle ?? null
   );
   const [sourceWeekNumber, setSourceWeekNumber] = useState<number | null>(
-    schedule.sourceWeekNumber ?? null
+    schedule?.sourceWeekNumber ?? null
   );
   const [expandedDays, setExpandedDays] = useState<Partial<Record<WeekDayKey, boolean>>>({});
   const [error, setError] = useState<string | null>(null);
@@ -87,11 +104,19 @@ export function WeeklyScheduleCard({
   const savedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setDraftDays(schedule.days);
-    setPresetName(schedule.presetName ?? null);
-    setSourcePlanId(schedule.sourcePlanId ?? null);
-    setSourcePlanTitle(schedule.sourcePlanTitle ?? null);
-    setSourceWeekNumber(schedule.sourceWeekNumber ?? null);
+    if (schedule) {
+      setDraftDays(schedule.days);
+      setPresetName(schedule.presetName ?? null);
+      setSourcePlanId(schedule.sourcePlanId ?? null);
+      setSourcePlanTitle(schedule.sourcePlanTitle ?? null);
+      setSourceWeekNumber(schedule.sourceWeekNumber ?? null);
+      setIsCreatingDraft(false);
+    } else {
+      setPresetName(null);
+      setSourcePlanId(null);
+      setSourcePlanTitle(null);
+      setSourceWeekNumber(null);
+    }
   }, [schedule]);
 
   useEffect(() => {
@@ -102,9 +127,14 @@ export function WeeklyScheduleCard({
     };
   }, []);
 
-  const todayKey = getTodayWeekDayKey();
+  const weekEntries = buildLocalWeekDays(effectiveTodayKey);
+  const todayKey = getDayKeyForLocalDateKey(effectiveTodayKey);
   const restCount = countRestDays(draftDays);
-  const isAiSchedule = Boolean(sourcePlanId);
+  const isAiSchedule = Boolean(
+    sourcePlanId &&
+      sourcePlanId !== PROFILE_CUSTOM_PLAN_ID &&
+      sourcePlanId !== WEEK_4_PRESET_PLAN_ID
+  );
 
   const toggleDayDetails = (day: WeekDayKey) => {
     setExpandedDays((prev) => ({ ...prev, [day]: !prev[day] }));
@@ -174,10 +204,23 @@ export function WeeklyScheduleCard({
     const preset = buildWeek4PresetSchedule();
     setDraftDays(preset.days);
     setPresetName(preset.presetName ?? 'Week 4 Preset');
-    setSourcePlanId(null);
-    setSourcePlanTitle(null);
-    setSourceWeekNumber(null);
+    setSourcePlanId(WEEK_4_PRESET_PLAN_ID);
+    setSourcePlanTitle('Week 4 Preset');
+    setSourceWeekNumber(1);
     setExpandedDays({});
+    setIsCreatingDraft(true);
+    setError(null);
+    setSavedNotice(false);
+  };
+
+  const handleStartCustomSchedule = () => {
+    setDraftDays(createDefaultScheduleDays());
+    setPresetName(null);
+    setSourcePlanId(PROFILE_CUSTOM_PLAN_ID);
+    setSourcePlanTitle('Custom Weekly Schedule');
+    setSourceWeekNumber(1);
+    setExpandedDays({});
+    setIsCreatingDraft(true);
     setError(null);
     setSavedNotice(false);
   };
@@ -212,6 +255,11 @@ export function WeeklyScheduleCard({
         if (d.sourcePlanId !== undefined) cleaned.sourcePlanId = d.sourcePlanId;
         if (d.sourceSessionId !== undefined) cleaned.sourceSessionId = d.sourceSessionId;
         if (d.weekNumber !== undefined) cleaned.weekNumber = d.weekNumber;
+        if (d.status !== undefined) cleaned.status = d.status;
+        if (d.completedAtIso !== undefined) cleaned.completedAtIso = d.completedAtIso;
+        if (d.completedDateKey !== undefined) cleaned.completedDateKey = d.completedDateKey;
+        if (d.perceivedDifficulty !== undefined) cleaned.perceivedDifficulty = d.perceivedDifficulty;
+        if (d.feedbackNote !== undefined) cleaned.feedbackNote = d.feedbackNote;
         return cleaned;
       }),
       updatedAtIso: new Date().toISOString(),
@@ -221,6 +269,7 @@ export function WeeklyScheduleCard({
       sourceWeekNumber,
     };
     onSaveSchedule(nextSchedule);
+    setIsCreatingDraft(false);
     setSavedNotice(true);
     if (savedTimerRef.current !== null) {
       window.clearTimeout(savedTimerRef.current);
@@ -229,6 +278,33 @@ export function WeeklyScheduleCard({
       setSavedNotice(false);
     }, 2400);
   };
+
+  if (!schedule && !isCreatingDraft) {
+    return (
+      <Card
+        as="section"
+        aria-label="Weekly running schedule"
+        padding="md"
+        className="space-y-4 sm:p-6"
+      >
+        <SectionHeader
+          title="Weekly Schedule"
+          description="No active schedule yet. Start a custom 7-day plan or load the Week 4 Preset."
+          icon={<CalendarDays className="h-4.5 w-4.5" />}
+        />
+        <div className="flex flex-wrap gap-2.5">
+          <Button variant="primary" size="md" onClick={handleStartCustomSchedule}>
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            <span>Create Custom Schedule</span>
+          </Button>
+          <Button variant="outline" size="md" onClick={handleLoadWeek4Preset}>
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <span>Load Week 4 Preset</span>
+          </Button>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card
@@ -303,6 +379,10 @@ export function WeeklyScheduleCard({
         {draftDays.map((item) => {
           const meta = getDayMeta(item.day);
           const isToday = item.day === todayKey;
+          const dateEntry = weekEntries.find((w) => w.dayKey === item.day);
+          const dayStatus = dateEntry
+            ? getEffectiveDayStatus(item, dateEntry.dateKey, activePlanPeriod)
+            : (item.status ?? 'upcoming');
           const canExpand = hasStructuredDetails(item);
           const isExpanded = Boolean(expandedDays[item.day]);
           const formatLabel = item.workoutFormat
@@ -326,6 +406,14 @@ export function WeeklyScheduleCard({
                   </StatusBadge>
                   {formatLabel && item.workoutFormat !== item.type && (
                     <InfoChip tone="neutral">{formatLabel}</InfoChip>
+                  )}
+                  {dayStatus === 'completed' && (
+                    <StatusBadge tone="success" icon={<Check className="h-3 w-3" />}>
+                      Done
+                    </StatusBadge>
+                  )}
+                  {dayStatus === 'skipped' && (
+                    <StatusBadge tone="neutral">Skipped</StatusBadge>
                   )}
                   {isToday && <InfoChip tone="brand">Today</InfoChip>}
                 </div>

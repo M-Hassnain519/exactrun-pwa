@@ -8,6 +8,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -1340,6 +1341,13 @@ export async function syncWeeklyScheduleToCloud(
           if (d.sourcePlanId) item.sourcePlanId = d.sourcePlanId;
           if (d.sourceSessionId) item.sourceSessionId = d.sourceSessionId;
           if (typeof d.weekNumber === 'number') item.weekNumber = d.weekNumber;
+          if (d.status) item.status = d.status;
+          if (d.completedAtIso) item.completedAtIso = d.completedAtIso;
+          if (d.completedDateKey) item.completedDateKey = d.completedDateKey;
+          if (typeof d.perceivedDifficulty === 'number') {
+            item.perceivedDifficulty = d.perceivedDifficulty;
+          }
+          if (d.feedbackNote) item.feedbackNote = d.feedbackNote;
           return item;
         }),
         updatedAtIso: clean.updatedAtIso,
@@ -1348,6 +1356,24 @@ export async function syncWeeklyScheduleToCloud(
         sourcePlanTitle: clean.sourcePlanTitle ?? null,
         sourceWeekNumber: clean.sourceWeekNumber ?? null,
       },
+      updatedAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function clearCloudWeeklySchedule(uid: string): Promise<void> {
+  assertAuthenticatedUser(uid, `users/${uid}`);
+  const userRef = doc(db, 'users', uid);
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) return;
+    const data = snap.data() as { weeklySchedule?: unknown };
+    if (!('weeklySchedule' in data)) return;
+    await updateDoc(userRef, {
+      weeklySchedule: deleteField(),
       updatedAt: serverTimestamp(),
       lastSyncAt: serverTimestamp(),
     });
@@ -1406,7 +1432,8 @@ export async function syncGamificationToCloud(
   if (safeSummary.leaderboardUnlocked) {
     const lbRef = doc(db, 'leaderboard', uid);
     try {
-      await setDoc(lbRef, {
+      const existingLb = await getDoc(lbRef);
+      const lbPayload = {
         uid,
         displayName: toSafePublicRunnerName(rawDisplayName),
         weekKey: safeSummary.currentWeekKey,
@@ -1416,7 +1443,15 @@ export async function syncGamificationToCloud(
         rankTier: safeSummary.rankTier,
         leaderboardUnlocked: true,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (existingLb.exists()) {
+        await updateDoc(lbRef, lbPayload);
+      } else {
+        await setDoc(lbRef, {
+          ...lbPayload,
+          optedIn: false,
+        });
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `leaderboard/${uid}`);
     }
@@ -1600,6 +1635,7 @@ function sanitizeCoachSessionForCloud(session: CoachPlanSession): CoachPlanSessi
     'easy',
     'intervals',
     'tempo',
+    'speed',
     'long',
     'recovery',
     'assessment',
@@ -1608,21 +1644,33 @@ function sanitizeCoachSessionForCloud(session: CoachPlanSession): CoachPlanSessi
   const status = validStatuses.includes(session.status) ? session.status : 'upcoming';
   const workoutType = validKinds.includes(session.workoutType) ? session.workoutType : 'easy';
   const safeDist =
-    typeof session.distanceKm === 'number' && Number.isFinite(session.distanceKm) && session.distanceKm >= 0
-      ? Math.min(100, Number(session.distanceKm.toFixed(2)))
-      : null;
+    workoutType === 'rest'
+      ? null
+      : typeof session.distanceKm === 'number' &&
+          Number.isFinite(session.distanceKm) &&
+          session.distanceKm >= 0
+        ? Math.min(100, Number(session.distanceKm.toFixed(2)))
+        : null;
   const safeRpe =
     typeof session.perceivedDifficulty === 'number' && Number.isFinite(session.perceivedDifficulty)
       ? Math.min(10, Math.max(1, Math.round(session.perceivedDifficulty)))
       : null;
+  const safeCompletedDateKey =
+    typeof session.completedDateKey === 'string' &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(session.completedDateKey)
+      ? session.completedDateKey
+      : null;
 
-  return {
+  const cleaned: CoachPlanSession = {
     id: sanitizeId(session.id),
     weekNumber: Math.min(12, Math.max(1, Math.round(Number(session.weekNumber) || 1))),
     day: session.day,
     title: String(session.title || 'Training Run').trim().slice(0, 80) || 'Training Run',
     workoutType,
-    durationMin: Math.min(240, Math.max(5, Math.round(Number(session.durationMin) || 30))),
+    durationMin:
+      workoutType === 'rest'
+        ? 0
+        : Math.min(240, Math.max(5, Math.round(Number(session.durationMin) || 30))),
     distanceKm: safeDist,
     effortGuidance: String(session.effortGuidance || '').trim().slice(0, 140),
     warmup: String(session.warmup || '').trim().slice(0, 220),
@@ -1633,12 +1681,18 @@ function sanitizeCoachSessionForCloud(session: CoachPlanSession): CoachPlanSessi
       typeof session.completedAtIso === 'string' && session.completedAtIso.length >= 10
         ? session.completedAtIso.slice(0, 40)
         : null,
+    completedDateKey: safeCompletedDateKey,
     perceivedDifficulty: safeRpe,
     feedbackNote:
       typeof session.feedbackNote === 'string' && session.feedbackNote.trim()
         ? session.feedbackNote.trim().slice(0, 300)
         : null,
   };
+  if (session.workoutFormat) cleaned.workoutFormat = session.workoutFormat;
+  if (typeof session.roundsSummary === 'string' && session.roundsSummary.trim()) {
+    cleaned.roundsSummary = session.roundsSummary.trim().slice(0, 160);
+  }
+  return cleaned;
 }
 
 function sanitizeCoachPlanForCloud(plan: CoachTrainingPlan, uid: string): CloudCoachPlanDocument {

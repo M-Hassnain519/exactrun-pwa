@@ -222,6 +222,7 @@ export async function streamCoachChatMessage(params: {
   runContext: CoachRunContextSummary | null;
   progressionSummary?: CoachProgressionSummary | null;
   activePlanTitle?: string | null;
+  activeScheduleSummary?: string | null;
   preferredLanguage?: string | null;
   signal?: AbortSignal;
   onMeta?: (meta: { detectedLanguage?: string; usedRecordedData?: boolean; model?: string }) => void;
@@ -245,6 +246,7 @@ export async function streamCoachChatMessage(params: {
         runContext: params.shareData ? params.runContext : null,
         progressionSummary: params.progressionSummary ?? null,
         activePlanTitle: params.activePlanTitle ?? null,
+        activeScheduleSummary: params.activeScheduleSummary ?? null,
         preferredLanguage: params.preferredLanguage ?? null,
       }),
       signal: controller.signal,
@@ -398,6 +400,7 @@ export async function sendCoachChatMessage(params: {
   runContext: CoachRunContextSummary | null;
   progressionSummary?: CoachProgressionSummary | null;
   activePlanTitle?: string | null;
+  activeScheduleSummary?: string | null;
   preferredLanguage?: string | null;
 }): Promise<CoachChatApiResponse> {
   return coachFetch<CoachChatApiResponse>('/chat', {
@@ -410,6 +413,7 @@ export async function sendCoachChatMessage(params: {
       runContext: params.shareData ? params.runContext : null,
       progressionSummary: params.progressionSummary ?? null,
       activePlanTitle: params.activePlanTitle ?? null,
+      activeScheduleSummary: params.activeScheduleSummary ?? null,
       preferredLanguage: params.preferredLanguage ?? null,
     },
     timeoutMs: 45000,

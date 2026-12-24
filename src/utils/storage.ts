@@ -136,6 +136,76 @@ export async function recoverRunsFromIndexedDBIfNeeded(): Promise<RunRecord[] | 
   return sorted;
 }
 
+export function sanitizeRunRecord(raw: unknown): RunRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<RunRecord>;
+  if (typeof r.id !== 'string' || !r.id.trim()) return null;
+  if (typeof r.dateIso !== 'string' || Number.isNaN(new Date(r.dateIso).getTime())) return null;
+  const distanceKm =
+    typeof r.distanceKm === 'number' && Number.isFinite(r.distanceKm) && r.distanceKm >= 0
+      ? r.distanceKm
+      : 0;
+  const durationSec =
+    typeof r.durationSec === 'number' && Number.isFinite(r.durationSec) && r.durationSec >= 0
+      ? r.durationSec
+      : 0;
+  return {
+    ...r,
+    id: r.id,
+    title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Run',
+    dateIso: r.dateIso,
+    targetKm:
+      typeof r.targetKm === 'number' && Number.isFinite(r.targetKm) && r.targetKm > 0
+        ? r.targetKm
+        : null,
+    distanceKm,
+    durationSec,
+    avgPaceSecPerKm:
+      typeof r.avgPaceSecPerKm === 'number' &&
+      Number.isFinite(r.avgPaceSecPerKm) &&
+      r.avgPaceSecPerKm > 0
+        ? r.avgPaceSecPerKm
+        : null,
+    bestSplitPaceSecPerKm:
+      typeof r.bestSplitPaceSecPerKm === 'number' &&
+      Number.isFinite(r.bestSplitPaceSecPerKm) &&
+      r.bestSplitPaceSecPerKm > 0
+        ? r.bestSplitPaceSecPerKm
+        : null,
+    splits: Array.isArray(r.splits) ? r.splits : [],
+    route: Array.isArray(r.route) ? r.route : [],
+    filterStats:
+      r.filterStats && typeof r.filterStats === 'object'
+        ? r.filterStats
+        : {
+            totalReadings: 0,
+            rejectedAccuracy: 0,
+            rejectedMicroJump: 0,
+            rejectedSpeedSpike: 0,
+            acceptedPoints: 0,
+          },
+  } as RunRecord;
+}
+
+export function sanitizePendingSyncOp(raw: unknown): PendingSyncOp | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const op = raw as Partial<PendingSyncOp>;
+  if (typeof op.id !== 'string' || !op.id.trim()) return null;
+  if (typeof op.runId !== 'string' || !op.runId.trim()) return null;
+  if (
+    op.type !== 'upsertRun' &&
+    op.type !== 'updateTitle' &&
+    op.type !== 'updateMetrics' &&
+    op.type !== 'deleteRun'
+  ) {
+    return null;
+  }
+  if (typeof op.createdAtMs !== 'number' || !Number.isFinite(op.createdAtMs)) {
+    return null;
+  }
+  return op as PendingSyncOp;
+}
+
 export function loadRunHistory(): RunRecord[] {
   try {
     let raw = localStorage.getItem(STORAGE_KEY);
@@ -147,11 +217,12 @@ export function loadRunHistory(): RunRecord[] {
       }
     }
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as RunRecord[];
+    const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.sort(
-      (a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime()
-    );
+    return parsed
+      .map(sanitizeRunRecord)
+      .filter((r): r is RunRecord => r !== null)
+      .sort((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
   } catch {
     return [];
   }
@@ -283,8 +354,11 @@ export function loadPendingSyncOps(): PendingSyncOp[] {
   try {
     const raw = localStorage.getItem(SYNC_QUEUE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as PendingSyncOp[];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(sanitizePendingSyncOp)
+      .filter((op): op is PendingSyncOp => op !== null);
   } catch {
     return [];
   }
@@ -414,10 +488,15 @@ export function computeAggregateStats(runs: RunRecord[]): AggregateStats {
   let longestRunKm = 0;
 
   for (const run of runs) {
-    totalDistanceKm += run.distanceKm;
-    totalDurationSec += Math.max(0, Number(run.movingDurationSec ?? run.durationSec) || 0);
-    if (run.distanceKm > longestRunKm) {
-      longestRunKm = run.distanceKm;
+    const safeDist =
+      typeof run.distanceKm === 'number' && Number.isFinite(run.distanceKm) && run.distanceKm > 0
+        ? run.distanceKm
+        : 0;
+    totalDistanceKm += safeDist;
+    const rawDur = Number(run.movingDurationSec ?? run.durationSec);
+    totalDurationSec += Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+    if (safeDist > longestRunKm) {
+      longestRunKm = safeDist;
     }
   }
 

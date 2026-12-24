@@ -47,6 +47,7 @@ import type {
 } from '../types/run';
 import type { PersonalBestSummary } from '../utils/personalBests';
 import {
+  buildActiveScheduleCoachSummary,
   buildCoachProgressionSummary,
   buildCoachRunContext,
   clearCoachChatHistory,
@@ -60,6 +61,8 @@ import {
   saveCoachDataConsent,
   validateCoachPlanForSchedule,
 } from '../utils/coachStorage';
+import { buildCoachTrendSummary, computePerformanceAnalytics } from '../utils/analytics';
+import { getLocalDateKey } from '../utils/gamification';
 import {
   CoachApiError,
   fetchCoachStatus,
@@ -69,6 +72,7 @@ import {
 } from '../utils/coachApiClient';
 import { formatPace } from '../utils/gpsAccuracyEngine';
 import { isPlanWeekAlreadyScheduled, WEEK_DAYS } from '../utils/weeklySchedule';
+import { getPlanOriginLabel } from '../utils/unifiedSchedule';
 
 interface CoachScreenProps {
   user: User | null;
@@ -77,10 +81,14 @@ interface CoachScreenProps {
   personalBests: PersonalBestSummary;
   gamification: GamificationState;
   plans: CoachTrainingPlan[];
-  weeklySchedule: WeeklySchedule;
-  onSavePlan: (plan: CoachTrainingPlan) => void;
+  weeklySchedule: WeeklySchedule | null;
+  activePlanId?: string | null;
+  activeWeekNumber?: number;
+  todayDateKey?: string;
+  onSavePlan: (plan: CoachTrainingPlan, options?: { activate?: boolean }) => void;
   onUpdatePlan: (plan: CoachTrainingPlan) => void;
   onDeletePlan: (planId: string) => void;
+  onActivatePlanWeek?: (planId: string, weekNumber: number) => void;
   onApplyWeeklySchedule: (schedule: WeeklySchedule) => void;
   onOpenSchedule: () => void;
   onBack: () => void;
@@ -205,9 +213,13 @@ export function CoachScreen({
   gamification,
   plans,
   weeklySchedule,
+  activePlanId = null,
+  activeWeekNumber = 1,
+  todayDateKey,
   onSavePlan,
   onUpdatePlan,
   onDeletePlan,
+  onActivatePlanWeek,
   onApplyWeeklySchedule,
   onOpenSchedule,
   onBack,
@@ -431,14 +443,35 @@ export function CoachScreen({
     }
   }, [messages, streamingText, isSendingChat, activeTab]);
 
+  const resolvedTodayDateKey = todayDateKey || getLocalDateKey();
+
+  const coachTrendSummary = useMemo(() => {
+    const analytics = computePerformanceAnalytics(runs, personalBests, {
+      referenceDateKey: resolvedTodayDateKey,
+      currentStreak: gamification.currentStreak,
+      longestStreak: gamification.maxStreak,
+    });
+    return buildCoachTrendSummary(analytics);
+  }, [runs, personalBests, resolvedTodayDateKey, gamification.currentStreak, gamification.maxStreak]);
+
   const runContext = useMemo(
-    () => buildCoachRunContext(runs, profile, personalBests, gamification),
-    [runs, profile, personalBests, gamification]
+    () => buildCoachRunContext(runs, profile, personalBests, gamification, coachTrendSummary),
+    [runs, profile, personalBests, gamification, coachTrendSummary]
   );
 
   const progressionSummary = useMemo(
     () => buildCoachProgressionSummary(plans),
     [plans]
+  );
+
+  const activeUnifiedPlan = useMemo(
+    () => (activePlanId ? plans.find((p) => p.id === activePlanId) ?? null : null),
+    [plans, activePlanId]
+  );
+
+  const activeScheduleSummary = useMemo(
+    () => buildActiveScheduleCoachSummary(weeklySchedule, activeUnifiedPlan, resolvedTodayDateKey),
+    [weeklySchedule, activeUnifiedPlan, resolvedTodayDateKey]
   );
 
   const activePlan = useMemo(
@@ -507,7 +540,8 @@ export function CoachScreen({
         shareData: dataConsent,
         runContext: dataConsent ? runContext : null,
         progressionSummary,
-        activePlanTitle: activePlan?.title ?? null,
+        activePlanTitle: activeUnifiedPlan?.title ?? null,
+        activeScheduleSummary,
         preferredLanguage: activeLang,
         signal: abortController.signal,
         onMeta: (meta) => {
@@ -678,17 +712,21 @@ export function CoachScreen({
       return;
     }
 
-    const nextSchedule = coachPlanToWeeklySchedule(plan, weekNumber);
-    onApplyWeeklySchedule(nextSchedule);
+    if (onActivatePlanWeek) {
+      onActivatePlanWeek(plan.id, weekNumber);
+    } else {
+      const nextSchedule = coachPlanToWeeklySchedule(plan, weekNumber);
+      onApplyWeeklySchedule(nextSchedule);
+    }
     setConfirmApplyWeek(null);
     setScheduleAppliedBanner(
-      `Week ${weekNumber} of "${plan.title}" added directly to your Weekly Schedule${
+      `Week ${weekNumber} of "${plan.title}" is now active on Home & Profile${
         user ? ' and synced to your account' : ' on this device'
       }.`
     );
   };
 
-  const handleApproveDraftPlan = (alsoAddToSchedule = false) => {
+  const handleApproveDraftPlan = (activateImmediately = false) => {
     if (!draftPlan) return;
     const nowIso = new Date().toISOString();
     const approved: CoachTrainingPlan = {
@@ -696,13 +734,38 @@ export function CoachScreen({
       status: 'approved',
       updatedAtIso: nowIso,
     };
-    onSavePlan(approved);
+    const hasDifferentActivePlan = Boolean(activePlanId && activePlanId !== approved.id);
+    const shouldActivate = activateImmediately || !hasDifferentActivePlan;
+    onSavePlan(approved, { activate: shouldActivate });
     setSelectedPlanId(approved.id);
     setDraftPlan(null);
     setActiveTab('plans');
-    if (alsoAddToSchedule) {
-      handleApplyWeekToSchedule(approved, 1);
-    }
+    setScheduleAppliedBanner(
+      shouldActivate
+        ? `"${approved.title}" approved and synced directly to Home & Profile.`
+        : `"${approved.title}" saved in My Plans. Your current active schedule was kept unchanged.`
+    );
+  };
+
+  const handleUndoSessionStatus = (plan: CoachTrainingPlan, sessionId: string) => {
+    const nowIso = new Date().toISOString();
+    const updatedSessions = plan.sessions.map((s) =>
+      s.id === sessionId
+        ? {
+            ...s,
+            status: 'upcoming' as const,
+            completedAtIso: null,
+            completedDateKey: null,
+            perceivedDifficulty: null,
+            feedbackNote: null,
+          }
+        : s
+    );
+    onUpdatePlan({
+      ...plan,
+      sessions: updatedSessions,
+      updatedAtIso: nowIso,
+    });
   };
 
   const handleSubmitCheckIn = async () => {
@@ -710,7 +773,9 @@ export function CoachScreen({
     const targetPlan = plans.find((p) => p.id === checkInTarget.planId);
     if (!targetPlan) return;
 
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const localDateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const trimmedNote = checkInNote.trim().slice(0, 300);
 
     const updatedSessions = targetPlan.sessions.map((s) =>
@@ -719,6 +784,7 @@ export function CoachScreen({
             ...s,
             status: checkInTarget.outcome,
             completedAtIso: checkInTarget.outcome === 'completed' ? nowIso : null,
+            completedDateKey: localDateKey,
             perceivedDifficulty: checkInRpe,
             feedbackNote: trimmedNote || null,
           }
@@ -1591,7 +1657,11 @@ export function CoachScreen({
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-er-md bg-er-brand px-3.5 text-xs font-bold text-er-brand-fg hover:bg-er-brand-hover"
                     >
                       <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Add to My Schedule</span>
+                      <span>
+                        {activePlanId && activePlanId !== draftPlan.id
+                          ? 'Replace Active Schedule'
+                          : 'Add to My Schedule'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1771,9 +1841,16 @@ export function CoachScreen({
                               : 'border-er-border bg-er-surface text-er-muted hover:text-er-primary'
                           }`}
                         >
-                          <div className="font-semibold">{p.title}</div>
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            <span>{p.title}</span>
+                            {p.id === activePlanId && (
+                              <span className="rounded-sm bg-er-brand px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-er-brand-fg">
+                                Active
+                              </span>
+                            )}
+                          </div>
                           <div className="font-mono text-[10px] text-er-brand-soft-fg">
-                            {prog.completedCount}/{prog.activeSessions} done
+                            {getPlanOriginLabel(p)} · {prog.completedCount}/{prog.activeSessions} done
                           </div>
                         </button>
                       );
@@ -1799,6 +1876,14 @@ export function CoachScreen({
                               <h2 className="font-display text-lg font-bold text-er-primary">
                                 {activePlan.title}
                               </h2>
+                              <span className="rounded-sm border border-er-border bg-er-surface-alt px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-er-secondary">
+                                {getPlanOriginLabel(activePlan)}
+                              </span>
+                              {activePlan.id === activePlanId && (
+                                <span className="rounded-sm border border-er-success-border bg-er-success-bg px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-er-success-fg">
+                                  Active on Home · W{activeWeekNumber}
+                                </span>
+                              )}
                               {activePlan.progressionDecision && (
                                 <span
                                   className={`rounded-sm border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
@@ -1874,10 +1959,13 @@ export function CoachScreen({
                         {/* Direct local + cloud Add to My Schedule (no Gemini API call!) */}
                         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-er-divider pt-3">
                           {weeks.map((weekNum) => {
-                            const alreadyAdded = isPlanWeekAlreadyScheduled(
-                              weeklySchedule,
-                              activePlan.id,
-                              weekNum
+                            const alreadyAdded = Boolean(
+                              weeklySchedule &&
+                                isPlanWeekAlreadyScheduled(
+                                  weeklySchedule,
+                                  activePlan.id,
+                                  weekNum
+                                )
                             );
                             const isConfirming =
                               confirmApplyWeek?.planId === activePlan.id &&
@@ -2162,6 +2250,20 @@ export function CoachScreen({
                                         <span>Skip</span>
                                       </button>
                                     </div>
+                                  )}
+
+                                {!isRest &&
+                                  (session.status === 'completed' || session.status === 'skipped') &&
+                                  !isCheckingIn && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUndoSessionStatus(activePlan, session.id)
+                                      }
+                                      className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-er-md border border-er-border bg-er-surface-muted px-2.5 text-[11px] font-semibold text-er-secondary hover:border-er-brand-border hover:text-er-primary"
+                                    >
+                                      <span>Undo</span>
+                                    </button>
                                   )}
                               </div>
 
