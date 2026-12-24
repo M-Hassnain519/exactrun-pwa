@@ -91,8 +91,8 @@ export function AthleteProfileView({
     setListLoading(true);
     const loader =
       activeTab === 'followers'
-        ? fetchFollowersList(profile.username)
-        : fetchFollowingList(profile.username, !profile.isSelf);
+        ? fetchFollowersList(profile.username, currentUid)
+        : fetchFollowingList(profile.username, !profile.isSelf, currentUid);
     loader
       .then((rows) => {
         if (active) setListItems(rows);
@@ -103,7 +103,7 @@ export function AthleteProfileView({
     return () => {
       active = false;
     };
-  }, [profile, activeTab]);
+  }, [profile, activeTab, currentUid]);
 
   const handleToggleFollow = async () => {
     if (!profile || !currentUid || !myUsername || profile.isSelf || followBusy) return;

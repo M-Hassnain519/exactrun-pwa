@@ -133,16 +133,58 @@ function extractBestTimeForTargetKm(run: RunRecord, targetKm: 1 | 2 | 5): number
 }
 
 /**
- * Computes Personal Bests safely from existing and new runs (including legacy RunRecords
- * missing newer fields) in chronological order so each run that sets a new PB is tagged.
+ * Returns true if a saved record is eligible to contribute to running Personal Bests.
+ * Legacy records with no activityType remain eligible; explicitly non-running records
+ * are excluded without modifying or discarding historical data.
+ */
+export function isEligibleForRunningPersonalBests(
+  run: RunRecord | null | undefined
+): run is RunRecord {
+  if (!run || typeof run.id !== 'string' || !run.id.trim()) {
+    return false;
+  }
+  if (run.activityType !== undefined && run.activityType !== null && run.activityType !== 'running') {
+    return false;
+  }
+  return true;
+}
+
+function getSafeTimestampMs(iso: string | undefined): number {
+  if (typeof iso !== 'string' || !iso) return 0;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Computes Personal Bests safely from existing and new eligible running records
+ * (including legacy RunRecords missing newer fields) in deterministic chronological
+ * order so each run that sets a new PB is tagged and equal-time ties resolve consistently.
  */
 export function computePersonalBests(
   runs: RunRecord[],
   longestStreakDays = 0
 ): PersonalBestDataset {
-  const chronological = [...runs].sort(
-    (a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime()
-  );
+  // Deduplicate by run.id (keep newest updatedAtIso/dateIso if duplicated)
+  const byId = new Map<string, RunRecord>();
+  for (const run of runs) {
+    if (!isEligibleForRunningPersonalBests(run)) continue;
+    const prev = byId.get(run.id);
+    if (!prev) {
+      byId.set(run.id, run);
+      continue;
+    }
+    const prevMs = getSafeTimestampMs(prev.updatedAtIso ?? prev.dateIso);
+    const nextMs = getSafeTimestampMs(run.updatedAtIso ?? run.dateIso);
+    if (nextMs >= prevMs) {
+      byId.set(run.id, run);
+    }
+  }
+
+  const chronological = Array.from(byId.values()).sort((a, b) => {
+    const timeDiff = getSafeTimestampMs(a.dateIso) - getSafeTimestampMs(b.dateIso);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
 
   let best1kmSec: number | null = null;
   let best1kmRunId: string | null = null;
@@ -156,7 +198,6 @@ export function computePersonalBests(
   const brokenPBsByRunId: Record<string, PersonalBestKind[]> = {};
 
   for (const run of chronological) {
-    if (!run || !run.id) continue;
     const badges: PersonalBestKind[] = [];
 
     const t1 = extractBestTimeForTargetKm(run, 1);

@@ -517,3 +517,69 @@ export function applyPrivacyDisplayFilter(profile: PublicAthleteProfile): Public
     stats: safeStats,
   };
 }
+
+export const FOLLOW_VISIBILITY_BATCH_LIMIT = 400;
+
+/**
+ * Checks whether a viewer is authorized to see a profile record based on
+ * explicit public visibility or ownership.
+ */
+export function isProfileAccessibleToViewer(
+  profile: { isPublic?: boolean; ownerId?: string | null } | null | undefined,
+  viewerUid?: string | null
+): boolean {
+  if (!profile) return false;
+  if (profile.isPublic === true) return true;
+  if (
+    typeof viewerUid === 'string' &&
+    viewerUid.length > 0 &&
+    typeof profile.ownerId === 'string' &&
+    profile.ownerId === viewerUid
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Computes the minimal owner-only patch needed on an incoming /follows/{a}__{b}
+ * edge when athlete B transitions between public and private states.
+ * - On true -> false: flips isTargetPublic to false and backfills missing targetOwnerId
+ *   so legacy edges are hidden immediately without deleting the legitimate relationship.
+ * - On false -> true: restores isTargetPublic to true ONLY on edges verified to belong
+ *   to targetOwnerId.
+ */
+export function computeFollowEdgeVisibilityPatch(
+  edge: { isTargetPublic?: boolean; targetOwnerId?: string | null },
+  nextIsPublic: boolean,
+  targetOwnerId: string
+): { isTargetPublic: boolean; targetOwnerId?: string } | null {
+  if (!targetOwnerId) return null;
+  if (!nextIsPublic) {
+    const needsFlagFlip = edge.isTargetPublic === true;
+    const needsOwnerBackfill = !edge.targetOwnerId;
+    if (!needsFlagFlip && !needsOwnerBackfill) return null;
+    if (edge.targetOwnerId && edge.targetOwnerId !== targetOwnerId) return null;
+    return needsOwnerBackfill
+      ? { isTargetPublic: false, targetOwnerId }
+      : { isTargetPublic: false };
+  }
+  if (edge.targetOwnerId !== targetOwnerId) return null;
+  if (edge.isTargetPublic === true) return null;
+  return { isTargetPublic: true };
+}
+
+/**
+ * Defense-in-depth filter ensuring public following lists never surface private
+ * profiles even if a stale follow edge temporarily persisted after a network error.
+ */
+export function filterPublicVisibleFollowEdges<
+  T extends { isTargetPublic?: boolean; targetUsername?: string; username?: string }
+>(edges: T[], publicUsernames?: ReadonlySet<string>): T[] {
+  return edges.filter((edge) => {
+    if (edge.isTargetPublic !== true) return false;
+    if (!publicUsernames) return true;
+    const candidate = normalizeUsername(edge.targetUsername || edge.username || '');
+    return Boolean(candidate && publicUsernames.has(candidate));
+  });
+}

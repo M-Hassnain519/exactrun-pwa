@@ -12,6 +12,7 @@ import {
   serverTimestamp,
   setDoc,
   startAt,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -33,7 +34,11 @@ import {
   applyPrivacyDisplayFilter,
   buildFollowEdgeId,
   buildPublicProfileStats,
+  computeFollowEdgeVisibilityPatch,
   DEFAULT_ATHLETE_PRIVACY,
+  filterPublicVisibleFollowEdges,
+  FOLLOW_VISIBILITY_BATCH_LIMIT,
+  isProfileAccessibleToViewer,
   normalizeUsername,
   sanitizeBio,
   sanitizeDisplayName,
@@ -276,6 +281,9 @@ export async function saveAthletePrivacyAndPublicProfile(params: {
     previousUsername && nextUsername && previousUsername !== nextUsername
   );
 
+  let hadExistingProfile = false;
+  let previousIsPublic = false;
+
   if (nextUsername) {
     const usernameRef = doc(db, 'usernames', nextUsername);
     const profileRef = doc(db, 'publicProfiles', nextUsername);
@@ -313,6 +321,8 @@ export async function saveAthletePrivacyAndPublicProfile(params: {
         updatedAt: serverTimestamp(),
       });
     } else {
+      hadExistingProfile = true;
+      previousIsPublic = existingProfileSnap.data()?.isPublic === true;
       batch.update(profileRef, {
         displayName: normalizedSettings.displayName,
         bio: normalizedSettings.bio,
@@ -365,9 +375,140 @@ export async function saveAthletePrivacyAndPublicProfile(params: {
 
   try {
     await batch.commit();
-    return normalizedSettings;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `publicProfiles/${nextUsername || uid}`);
+  }
+
+  // Synchronize incoming /follows edges after locking publicProfiles so private stats
+  // are protected immediately even if a follow-edge batch encounters a transient error.
+  if (nextUsername && hadExistingProfile) {
+    const shouldHideStaleEdges = !normalizedSettings.isPublic;
+    const shouldRestoreEdges = normalizedSettings.isPublic && !previousIsPublic;
+    if (shouldHideStaleEdges || shouldRestoreEdges) {
+      try {
+        await syncIncomingFollowEdgesVisibility(
+          nextUsername,
+          uid,
+          normalizedSettings.isPublic
+        );
+      } catch (followSyncErr) {
+        console.warn(
+          '[ExactRun Privacy] Follow-edge visibility sync deferred:',
+          followSyncErr
+        );
+      }
+    }
+  }
+
+  return normalizedSettings;
+}
+
+async function syncIncomingFollowEdgesVisibility(
+  targetUsername: string,
+  targetOwnerId: string,
+  nextIsPublic: boolean
+): Promise<void> {
+  const followsCol = collection(db, 'follows');
+  const q = nextIsPublic
+    ? query(
+        followsCol,
+        where('targetUsername', '==', targetUsername),
+        where('targetOwnerId', '==', targetOwnerId)
+      )
+    : query(
+        followsCol,
+        where('targetUsername', '==', targetUsername),
+        where('isTargetPublic', '==', true)
+      );
+
+  const snap = await getDocs(q);
+  if (snap.empty) return;
+
+  const updates: Array<{
+    ref: (typeof snap.docs)[number]['ref'];
+    patch: { isTargetPublic: boolean; targetOwnerId?: string };
+  }> = [];
+
+  for (const d of snap.docs) {
+    const data = d.data();
+    const patch = computeFollowEdgeVisibilityPatch(
+      {
+        isTargetPublic: data.isTargetPublic === true,
+        targetOwnerId: typeof data.targetOwnerId === 'string' ? data.targetOwnerId : null,
+      },
+      nextIsPublic,
+      targetOwnerId
+    );
+    if (patch) {
+      updates.push({ ref: d.ref, patch });
+    }
+  }
+
+  for (let i = 0; i < updates.length; i += FOLLOW_VISIBILITY_BATCH_LIMIT) {
+    const chunk = updates.slice(i, i + FOLLOW_VISIBILITY_BATCH_LIMIT);
+    const b = writeBatch(db);
+    for (const item of chunk) {
+      b.update(item.ref, item.patch);
+    }
+    await b.commit();
+  }
+}
+
+/**
+ * Updates ONLY the privacy-filtered `stats` snapshot on an existing public profile
+ * owned by `uid` (for example after a run holding a PB is deleted). Never modifies
+ * `isPublic` or any privacy toggle, and returns cleanly if offline or private.
+ */
+export async function refreshPublicProfileStatsIfPublic(params: {
+  uid: string;
+  privacy: AthletePrivacySettings;
+  runs: RunRecord[];
+  personalBests: PersonalBestSummary;
+  gamification: GamificationState;
+  referenceDateKey?: string;
+}): Promise<void> {
+  const { uid, privacy, runs, personalBests, gamification, referenceDateKey } = params;
+  if (!uid || !privacy.isPublic || !privacy.username || !USERNAME_REGEX.test(privacy.username)) {
+    return;
+  }
+  const profileRef = doc(db, 'publicProfiles', privacy.username);
+  try {
+    const snap = await getDoc(profileRef);
+    if (!snap.exists()) return;
+    const data = snap.data();
+    if (data?.ownerId !== uid || data?.isPublic !== true) return;
+
+    const effectivePrivacy: AthletePrivacySettings = {
+      ...DEFAULT_ATHLETE_PRIVACY,
+      ...privacy,
+      isPublic: true,
+      showDistance: data.showDistance !== false,
+      showRuns: data.showRuns !== false,
+      showPBs: data.showPBs !== false,
+      showSummaries: data.showSummaries !== false,
+      showAchievements: data.showAchievements !== false,
+    };
+
+    const stats = buildPublicProfileStats(
+      effectivePrivacy,
+      runs,
+      personalBests,
+      gamification,
+      referenceDateKey
+    );
+    const cleanStats: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(stats)) {
+      if (v !== undefined) {
+        cleanStats[k] = v;
+      }
+    }
+
+    await updateDoc(profileRef, {
+      stats: cleanStats,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('[ExactRun Sync] Public profile PB stats refresh deferred:', err);
   }
 }
 
@@ -381,6 +522,17 @@ export async function fetchPublicAthleteProfile(
     const snap = await getDoc(doc(db, 'publicProfiles', normalized));
     if (!snap.exists()) return null;
     const raw = snap.data() as Record<string, unknown>;
+    if (
+      !isProfileAccessibleToViewer(
+        {
+          isPublic: raw.isPublic === true,
+          ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
+        },
+        currentUid
+      )
+    ) {
+      return null;
+    }
     return stripInternalPublicProfile(raw, normalized, currentUid);
   } catch (error) {
     const code =
@@ -475,8 +627,17 @@ export async function followAthlete(params: {
 
   const followId = buildFollowEdgeId(follower, target);
   const followRef = doc(db, 'follows', followId);
-  const existing = await getDoc(followRef);
+  const targetRef = doc(db, 'publicProfiles', target);
+  const [existing, targetSnap] = await Promise.all([getDoc(followRef), getDoc(targetRef)]);
   if (existing.exists()) return;
+  if (!targetSnap.exists() || targetSnap.data()?.isPublic !== true) {
+    throw new Error('This athlete profile is private.');
+  }
+  const rawTargetOwnerId = targetSnap.data()?.ownerId;
+  const targetOwnerId =
+    typeof rawTargetOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(rawTargetOwnerId)
+      ? rawTargetOwnerId
+      : '';
 
   const batch = writeBatch(db);
   batch.set(followRef, {
@@ -486,10 +647,11 @@ export async function followAthlete(params: {
     followerDisplayName: sanitizeDisplayName(params.myDisplayName, 'Runner'),
     targetUsername: target,
     targetDisplayName: sanitizeDisplayName(params.target.displayName, 'Runner'),
+    ...(targetOwnerId ? { targetOwnerId } : {}),
     isTargetPublic: true,
     createdAt: serverTimestamp(),
   });
-  batch.update(doc(db, 'publicProfiles', target), {
+  batch.update(targetRef, {
     followerCount: increment(1),
     lastFollowEventId: followId,
     updatedAt: serverTimestamp(),
@@ -548,16 +710,42 @@ export async function unfollowAthlete(params: {
   }
 }
 
-export async function fetchFollowersList(targetUsername: string): Promise<FollowSummaryItem[]> {
+export async function fetchFollowersList(
+  targetUsername: string,
+  currentUid?: string | null
+): Promise<FollowSummaryItem[]> {
   const target = normalizeUsername(targetUsername);
   if (!USERNAME_REGEX.test(target)) return [];
   try {
-    const q = query(
-      collection(db, 'follows'),
-      where('targetUsername', '==', target),
-      where('isTargetPublic', '==', true),
-      limit(50)
-    );
+    const profileSnap = await getDoc(doc(db, 'publicProfiles', target));
+    if (!profileSnap.exists()) return [];
+    const profileData = profileSnap.data();
+    if (
+      !isProfileAccessibleToViewer(
+        {
+          isPublic: profileData.isPublic === true,
+          ownerId: typeof profileData.ownerId === 'string' ? profileData.ownerId : '',
+        },
+        currentUid
+      )
+    ) {
+      return [];
+    }
+
+    const q =
+      profileData.isPublic === true
+        ? query(
+            collection(db, 'follows'),
+            where('targetUsername', '==', target),
+            where('isTargetPublic', '==', true),
+            limit(50)
+          )
+        : query(
+            collection(db, 'follows'),
+            where('targetUsername', '==', target),
+            where('targetOwnerId', '==', currentUid),
+            limit(50)
+          );
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data();
@@ -568,6 +756,13 @@ export async function fetchFollowersList(targetUsername: string): Promise<Follow
       };
     });
   } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'permission-denied') {
+      return [];
+    }
     console.warn('Could not load followers list:', error);
     return [];
   }
@@ -575,12 +770,14 @@ export async function fetchFollowersList(targetUsername: string): Promise<Follow
 
 export async function fetchFollowingList(
   followerUsername: string,
-  onlyPublic = false
+  onlyPublic = false,
+  currentUid?: string | null
 ): Promise<FollowSummaryItem[]> {
   const follower = normalizeUsername(followerUsername);
   if (!USERNAME_REGEX.test(follower)) return [];
+  const enforcePublicOnly = onlyPublic || !currentUid;
   try {
-    const q = onlyPublic
+    const q = enforcePublicOnly
       ? query(
           collection(db, 'follows'),
           where('followerUsername', '==', follower),
@@ -590,17 +787,54 @@ export async function fetchFollowingList(
       : query(
           collection(db, 'follows'),
           where('followerUsername', '==', follower),
+          where('followerOwnerId', '==', currentUid),
           limit(50)
         );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const rawItems = snap.docs.map((d) => {
       const data = d.data();
       return {
         username: String(data.targetUsername || ''),
+        targetUsername: String(data.targetUsername || ''),
         displayName: sanitizeDisplayName(String(data.targetDisplayName || 'Runner')),
+        isTargetPublic: data.isTargetPublic === true,
         isPublic: data.isTargetPublic === true,
       };
     });
+
+    if (!enforcePublicOnly) {
+      return rawItems.map(({ username, displayName, isPublic }) => ({
+        username,
+        displayName,
+        isPublic,
+      }));
+    }
+
+    // Defense-in-depth: confirm each followed profile is still public so a stale
+    // follow edge never exposes a private profile in another athlete's list.
+    const uniqueTargets = Array.from(
+      new Set(rawItems.map((item) => normalizeUsername(item.targetUsername)).filter(Boolean))
+    );
+    const checks = await Promise.all(
+      uniqueTargets.map(async (targetName) => {
+        try {
+          const profile = await fetchPublicAthleteProfile(targetName, currentUid);
+          return profile && profile.isPublic ? targetName : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const publicUsernames = new Set(
+      checks.filter((name): name is string => Boolean(name))
+    );
+    return filterPublicVisibleFollowEdges(rawItems, publicUsernames).map(
+      ({ username, displayName, isPublic }) => ({
+        username,
+        displayName,
+        isPublic,
+      })
+    );
   } catch (error) {
     console.warn('Could not load following list:', error);
     return [];

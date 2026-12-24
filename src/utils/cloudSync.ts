@@ -41,13 +41,24 @@ import {
   WeeklySchedule,
 } from '../types/run';
 import type { CoachPlanSession, CoachTrainingPlan } from '../types/coach';
-import { replaceRunHistory } from './storage';
+import {
+  filterRunsByDeletedTombstones,
+  loadDeletedRunTombstones,
+  loadPendingSyncOps,
+  replaceRunHistory,
+  type DeletedRunTombstoneMap,
+} from './storage';
 import {
   normalizeRankTier,
   replaceRewardedAdClaims,
   REWARDED_AD_POINTS,
 } from './gamification';
 import { sanitizeWeeklySchedule } from './weeklySchedule';
+import {
+  filterPlansByTombstones,
+  type PlanTombstoneMap,
+  sanitizePlanTombstones,
+} from './unifiedSchedule';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 interface CloudRoutePoint {
@@ -768,21 +779,53 @@ function mapCloudDocToRunRecord(data: CloudRunDocument): RunRecord {
   };
 }
 
+export interface MergeRunListsOptions {
+  deletedRunTombstones?: DeletedRunTombstoneMap;
+  pendingDeleteIds?: ReadonlySet<string>;
+  pendingUpsertIds?: ReadonlySet<string>;
+  /**
+   * When true, cloudRuns represents the complete authoritative cloud run list
+   * (below query limit), so local runs already marked 'synced' that are absent
+   * from cloudRuns are treated as deleted on another device and dropped instead
+   * of being resurrected and re-uploaded.
+   */
+  authoritativeCloud?: boolean;
+}
+
 export function mergeRunLists(
   localRuns: RunRecord[],
-  cloudRuns: RunRecord[]
+  cloudRuns: RunRecord[],
+  options?: MergeRunListsOptions
 ): RunRecord[] {
+  const tombstones = options?.deletedRunTombstones ?? {};
+  const pendingDeleteIds = options?.pendingDeleteIds;
+  const pendingUpsertIds = options?.pendingUpsertIds;
+  const authoritativeCloud = options?.authoritativeCloud === true;
+
+  const isDeleted = (runId: string): boolean =>
+    Boolean((tombstones && runId in tombstones) || pendingDeleteIds?.has(runId));
+
+  const visibleLocalRuns = filterRunsByDeletedTombstones(
+    localRuns.filter((r) => r && r.id && !isDeleted(r.id)),
+    tombstones
+  );
+  const visibleCloudRuns = filterRunsByDeletedTombstones(
+    cloudRuns.filter((r) => r && r.id && !isDeleted(r.id)),
+    tombstones
+  );
+
   const localById = new Map<string, RunRecord>();
-  for (const run of localRuns) {
+  for (const run of visibleLocalRuns) {
     localById.set(run.id, run);
   }
 
   const byId = new Map<string, RunRecord>();
-  for (const cloudRun of cloudRuns) {
+  for (const cloudRun of visibleCloudRuns) {
     const local = localById.get(cloudRun.id);
     if (local) {
       byId.set(cloudRun.id, {
         ...cloudRun,
+        ...(local.activityType !== undefined ? { activityType: local.activityType } : {}),
         movingDurationSec: local.movingDurationSec,
         totalElapsedSec: local.totalElapsedSec,
         routeElevations: local.routeElevations,
@@ -798,8 +841,15 @@ export function mergeRunLists(
       });
     }
   }
-  for (const run of localRuns) {
+  for (const run of visibleLocalRuns) {
     if (!byId.has(run.id)) {
+      const hasPendingUpsert = Boolean(pendingUpsertIds?.has(run.id));
+      const isLocallyUnsynced = run.syncStatus === 'pending' || run.syncStatus === 'local';
+      // If cloud returned the complete authoritative list and this run was previously
+      // marked 'synced' with no pending upsert, it was deleted on another device.
+      if (authoritativeCloud && !hasPendingUpsert && !isLocallyUnsynced) {
+        continue;
+      }
       byId.set(run.id, run);
     }
   }
@@ -939,8 +989,19 @@ export async function backupRunsToCloud(
   await ensureUserMetaDoc(uid);
   const existingCloudRuns = await fetchCloudRuns(uid);
   const existingIds = new Set(existingCloudRuns.map((r) => sanitizeId(r.id)));
+  const tombstones = loadDeletedRunTombstones(uid);
+  const pendingDeleteIds = new Set(
+    loadPendingSyncOps()
+      .filter((op) => op.type === 'deleteRun')
+      .map((op) => op.runId)
+  );
 
-  const missingLocal = localRuns.filter((r) => !existingIds.has(sanitizeId(r.id)));
+  // Never re-upload a locally deleted/tombstoned run back into Firestore
+  const eligibleLocalRuns = filterRunsByDeletedTombstones(
+    localRuns.filter((r) => r && r.id && !pendingDeleteIds.has(r.id)),
+    tombstones
+  );
+  const missingLocal = eligibleLocalRuns.filter((r) => !existingIds.has(sanitizeId(r.id)));
 
   if (missingLocal.length === 0) {
     await touchUserLastSync(uid);
@@ -1029,16 +1090,52 @@ export async function backupRunsToCloud(
   };
 }
 
+const FETCH_CLOUD_RUNS_LIMIT = 200;
+
 export async function restoreRunsFromCloud(
   uid: string,
   localRuns: RunRecord[]
-): Promise<{ mergedRuns: RunRecord[]; restoredCount: number }> {
+): Promise<{
+  mergedRuns: RunRecord[];
+  restoredCount: number;
+  tombstonedCloudRunIds: string[];
+  removedRemoteDeletedCount: number;
+}> {
   const cloudRuns = await fetchCloudRuns(uid);
+  const tombstones = loadDeletedRunTombstones(uid);
+  const queuedOps = loadPendingSyncOps();
+  const pendingDeleteIds = new Set(
+    queuedOps.filter((op) => op.type === 'deleteRun').map((op) => op.runId)
+  );
+  const pendingUpsertIds = new Set(
+    queuedOps.filter((op) => op.type === 'upsertRun').map((op) => op.runId)
+  );
+
+  const tombstonedCloudRunIds = cloudRuns
+    .filter((r) => r.id in tombstones || pendingDeleteIds.has(r.id))
+    .map((r) => r.id);
+
+  const mergedRuns = mergeRunLists(localRuns, cloudRuns, {
+    deletedRunTombstones: tombstones,
+    pendingDeleteIds,
+    pendingUpsertIds,
+    authoritativeCloud: cloudRuns.length < FETCH_CLOUD_RUNS_LIMIT,
+  });
+
   const localIds = new Set(localRuns.map((r) => r.id));
-  const restoredCount = cloudRuns.filter((r) => !localIds.has(r.id)).length;
-  const mergedRuns = mergeRunLists(localRuns, cloudRuns);
-  replaceRunHistory(mergedRuns);
-  return { mergedRuns, restoredCount };
+  const mergedIds = new Set(mergedRuns.map((r) => r.id));
+  const restoredCount = mergedRuns.filter((r) => !localIds.has(r.id)).length;
+  const removedRemoteDeletedCount = localRuns.filter(
+    (r) => !mergedIds.has(r.id) && !(r.id in tombstones) && !pendingDeleteIds.has(r.id)
+  ).length;
+
+  replaceRunHistory(mergedRuns, uid);
+  return {
+    mergedRuns,
+    restoredCount,
+    tombstonedCloudRunIds,
+    removedRemoteDeletedCount,
+  };
 }
 
 export async function syncSingleRunToCloud(
@@ -1294,20 +1391,54 @@ export async function syncProfileToCloud(
   }
 }
 
-export async function fetchCloudWeeklySchedule(
-  uid: string
-): Promise<WeeklySchedule | null> {
+export async function fetchCloudWeeklyScheduleState(uid: string): Promise<{
+  schedule: WeeklySchedule | null;
+  deletedCoachPlans: PlanTombstoneMap;
+}> {
   const userPath = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
-    if (!snap.exists()) return null;
-    const data = snap.data() as { weeklySchedule?: unknown };
-    if (!data.weeklySchedule || typeof data.weeklySchedule !== 'object') {
-      return null;
+    if (!snap.exists()) {
+      return { schedule: null, deletedCoachPlans: {} };
     }
-    return sanitizeWeeklySchedule(data.weeklySchedule);
+    const data = snap.data() as {
+      weeklySchedule?: unknown;
+      deletedCoachPlans?: unknown;
+    };
+    const schedule =
+      data.weeklySchedule && typeof data.weeklySchedule === 'object'
+        ? sanitizeWeeklySchedule(data.weeklySchedule)
+        : null;
+    const deletedCoachPlans = sanitizePlanTombstones(data.deletedCoachPlans);
+    return { schedule, deletedCoachPlans };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
+export async function fetchCloudWeeklySchedule(
+  uid: string
+): Promise<WeeklySchedule | null> {
+  const { schedule } = await fetchCloudWeeklyScheduleState(uid);
+  return schedule;
+}
+
+export async function syncDeletedCoachPlansToCloud(
+  uid: string,
+  tombstones: PlanTombstoneMap
+): Promise<void> {
+  assertAuthenticatedUser(uid, `users/${uid}`);
+  await ensureUserMetaDoc(uid);
+  const userRef = doc(db, 'users', uid);
+  const clean = sanitizePlanTombstones(tombstones);
+  try {
+    await updateDoc(userRef, {
+      deletedCoachPlans: clean,
+      updatedAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
 
@@ -1755,7 +1886,8 @@ function sanitizeCoachPlanForCloud(plan: CoachTrainingPlan, uid: string): CloudC
 
 export function mergeCoachPlans(
   localPlans: CoachTrainingPlan[],
-  cloudPlans: CoachTrainingPlan[]
+  cloudPlans: CoachTrainingPlan[],
+  tombstones?: PlanTombstoneMap
 ): CoachTrainingPlan[] {
   const byId = new Map<string, CoachTrainingPlan>();
   for (const plan of [...cloudPlans, ...localPlans]) {
@@ -1771,7 +1903,9 @@ export function mergeCoachPlans(
       byId.set(plan.id, plan);
     }
   }
-  return Array.from(byId.values())
+  const merged = Array.from(byId.values());
+  const filtered = tombstones ? filterPlansByTombstones(merged, tombstones) : merged;
+  return filtered
     .sort((a, b) => new Date(b.updatedAtIso).getTime() - new Date(a.updatedAtIso).getTime())
     .slice(0, 12);
 }

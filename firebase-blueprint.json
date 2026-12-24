@@ -42,6 +42,10 @@
         "athletePrivacy": {
           "type": "object",
           "description": "Owner-only athlete profile privacy settings (private by default, opt-in leaderboard)."
+        },
+        "deletedCoachPlans": {
+          "type": "object",
+          "description": "Bounded map (max 40 entries) of deleted coach plan IDs to ISO deletion timestamps for cross-device tombstone consistency."
         }
       },
       "required": ["uid", "createdAt", "updatedAt", "lastSyncAt"]
@@ -448,6 +452,13 @@
         "followerDisplayName": { "type": "string", "minLength": 1, "maxLength": 40 },
         "targetUsername": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
         "targetDisplayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetOwnerId": {
+          "type": "string",
+          "description": "Internal target profile owner UID for owner-only visibility sync and private follower list access; never exposed to UI.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "isTargetPublic": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

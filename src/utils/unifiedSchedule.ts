@@ -30,6 +30,13 @@ import {
 
 export const PROFILE_CUSTOM_PLAN_ID = 'profile_weekly_schedule';
 export const WEEK_4_PRESET_PLAN_ID = 'preset_week_4';
+export const MAX_PLAN_TOMBSTONES = 40;
+
+const PLAN_TOMBSTONE_KEY_PREFIX = 'exactrun_coach_plan_tombstones_v1_';
+const VALID_TOMBSTONE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const UNSAFE_TOMBSTONE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export type PlanTombstoneMap = Record<string, string>;
 
 export type PlanOrigin = 'ai_coach' | 'profile' | 'preset';
 
@@ -38,6 +45,182 @@ export interface UnifiedScheduleState {
   activePlanId: string | null;
   activeWeekNumber: number;
   activeSchedule: WeeklySchedule | null;
+}
+
+function getTombstoneScopeKey(uid: string | null | undefined): string {
+  return typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid) ? uid : 'guest';
+}
+
+function parseIsoMs(iso: string | null | undefined): number {
+  if (typeof iso !== 'string' || iso.length < 10 || iso.length > 40) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+function isSafeTombstonePlanId(id: string): boolean {
+  return VALID_TOMBSTONE_ID_REGEX.test(id) && !UNSAFE_TOMBSTONE_KEYS.has(id);
+}
+
+/**
+ * Validates and caps a plan deletion tombstone map (newest MAX_PLAN_TOMBSTONES entries kept).
+ */
+export function sanitizePlanTombstones(raw: unknown): PlanTombstoneMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const entries: Array<[string, string, number]> = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isSafeTombstonePlanId(key)) continue;
+    const ms = parseIsoMs(typeof value === 'string' ? value : null);
+    if (!ms) continue;
+    entries.push([key, new Date(ms).toISOString(), ms]);
+  }
+  entries.sort((a, b) => b[2] - a[2]);
+  const bounded: PlanTombstoneMap = {};
+  for (const [id, iso] of entries.slice(0, MAX_PLAN_TOMBSTONES)) {
+    bounded[id] = iso;
+  }
+  return bounded;
+}
+
+export function loadPlanTombstones(uid: string | null | undefined): PlanTombstoneMap {
+  try {
+    const raw = localStorage.getItem(`${PLAN_TOMBSTONE_KEY_PREFIX}${getTombstoneScopeKey(uid)}`);
+    if (!raw) return {};
+    return sanitizePlanTombstones(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function savePlanTombstones(
+  uid: string | null | undefined,
+  tombstones: PlanTombstoneMap
+): PlanTombstoneMap {
+  const clean = sanitizePlanTombstones(tombstones);
+  try {
+    localStorage.setItem(
+      `${PLAN_TOMBSTONE_KEY_PREFIX}${getTombstoneScopeKey(uid)}`,
+      JSON.stringify(clean)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+/**
+ * Merges local and cloud tombstone maps keeping the newest deletion timestamp per plan ID.
+ */
+export function mergePlanTombstones(
+  local: PlanTombstoneMap,
+  cloud: PlanTombstoneMap
+): PlanTombstoneMap {
+  const combined: PlanTombstoneMap = { ...sanitizePlanTombstones(cloud) };
+  for (const [planId, iso] of Object.entries(sanitizePlanTombstones(local))) {
+    const prevMs = parseIsoMs(combined[planId]);
+    const nextMs = parseIsoMs(iso);
+    if (nextMs >= prevMs) {
+      combined[planId] = iso;
+    }
+  }
+  return sanitizePlanTombstones(combined);
+}
+
+export function recordPlanDeletionTombstone(
+  tombstones: PlanTombstoneMap,
+  planId: string,
+  nowIso: string = new Date().toISOString()
+): PlanTombstoneMap {
+  if (!isSafeTombstonePlanId(planId)) return sanitizePlanTombstones(tombstones);
+  const existingMs = parseIsoMs(tombstones[planId]);
+  const nowMs = parseIsoMs(nowIso) || Date.now();
+  const nextIso = new Date(Math.max(nowMs, existingMs + 1)).toISOString();
+  return sanitizePlanTombstones({
+    ...tombstones,
+    [planId]: nextIso,
+  });
+}
+
+export function shouldSyncTombstonesToCloud(
+  merged: PlanTombstoneMap,
+  cloud: PlanTombstoneMap
+): boolean {
+  const cleanMerged = sanitizePlanTombstones(merged);
+  const cleanCloud = sanitizePlanTombstones(cloud);
+  for (const [planId, iso] of Object.entries(cleanMerged)) {
+    const cloudMs = parseIsoMs(cleanCloud[planId]);
+    const mergedMs = parseIsoMs(iso);
+    if (!cloudMs || mergedMs > cloudMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Ensures an explicit re-creation / save of a plan ID that previously had a tombstone
+ * produces an updatedAtIso strictly newer than the tombstone timestamp.
+ */
+export function bumpTimestampAfterTombstone(
+  nowIso: string,
+  tombstones: PlanTombstoneMap,
+  planId: string
+): string {
+  const nowMs = parseIsoMs(nowIso) || Date.now();
+  const deletedMs = parseIsoMs(tombstones[planId]);
+  if (!deletedMs || nowMs > deletedMs) {
+    return new Date(nowMs).toISOString();
+  }
+  return new Date(deletedMs + 1000).toISOString();
+}
+
+export function isPlanDeletedByTombstone(
+  plan: Pick<CoachTrainingPlan, 'id' | 'updatedAtIso'>,
+  tombstones: PlanTombstoneMap
+): boolean {
+  if (!plan || !isSafeTombstonePlanId(plan.id)) return false;
+  const deletedIso = tombstones[plan.id];
+  if (!deletedIso) return false;
+  const deletedMs = parseIsoMs(deletedIso);
+  if (!deletedMs) return false;
+  const updatedMs = parseIsoMs(plan.updatedAtIso);
+  return deletedMs >= updatedMs;
+}
+
+export function filterPlansByTombstones(
+  plans: CoachTrainingPlan[],
+  tombstones: PlanTombstoneMap
+): CoachTrainingPlan[] {
+  return plans.filter((plan) => !isPlanDeletedByTombstone(plan, tombstones));
+}
+
+export function getCandidatePlanIdForSchedule(
+  schedule: WeeklySchedule | null | undefined
+): string | null {
+  if (!schedule) return null;
+  if (schedule.sourcePlanId && isSafeTombstonePlanId(schedule.sourcePlanId)) {
+    return schedule.sourcePlanId;
+  }
+  if (schedule.presetName === 'Week 4 Preset') {
+    return WEEK_4_PRESET_PLAN_ID;
+  }
+  return PROFILE_CUSTOM_PLAN_ID;
+}
+
+export function isScheduleDeletedByTombstone(
+  schedule: WeeklySchedule | null | undefined,
+  tombstones: PlanTombstoneMap
+): boolean {
+  if (!schedule) return false;
+  const candidateId = getCandidatePlanIdForSchedule(schedule);
+  if (!candidateId) return false;
+  const deletedIso = tombstones[candidateId];
+  if (!deletedIso) return false;
+  const deletedMs = parseIsoMs(deletedIso);
+  if (!deletedMs) return false;
+  const schedMs = parseIsoMs(schedule.updatedAtIso);
+  return deletedMs >= schedMs;
 }
 
 export interface LocalWeekDayEntry {
@@ -320,16 +503,26 @@ export function convertWeeklyScheduleToPlan(
 export function reconcileUnifiedSchedule(
   rawPlans: CoachTrainingPlan[],
   candidateSchedule: WeeklySchedule | null,
-  options?: { nowIso?: string }
+  options?: { nowIso?: string; tombstones?: PlanTombstoneMap }
 ): UnifiedScheduleState {
   const nowIso = options?.nowIso || new Date().toISOString();
+  const tombstones = options?.tombstones
+    ? sanitizePlanTombstones(options.tombstones)
+    : {};
   let plans = deduplicateAndSortPlans(
-    rawPlans.filter((p) => p && p.status === 'approved')
+    filterPlansByTombstones(
+      rawPlans.filter((p) => p && p.status === 'approved'),
+      tombstones
+    )
   );
 
-  const realCandidate =
+  const sanitizedCandidate =
     candidateSchedule && !isPlaceholderWeeklySchedule(candidateSchedule)
       ? sanitizeWeeklySchedule(candidateSchedule)
+      : null;
+  const realCandidate =
+    sanitizedCandidate && !isScheduleDeletedByTombstone(sanitizedCandidate, tombstones)
+      ? sanitizedCandidate
       : null;
 
   // No real plans and no real schedule → genuine empty state

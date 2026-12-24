@@ -68,8 +68,9 @@ import {
   saveAuthSessionHint,
   signInWithGoogle,
   signOutAccount,
-  fetchCloudWeeklySchedule,
+  fetchCloudWeeklyScheduleState,
   syncCoachPlanToCloud,
+  syncDeletedCoachPlansToCloud,
   syncGamificationToCloud,
   syncProfileToCloud,
   syncSingleAdClaimToCloud,
@@ -89,13 +90,24 @@ import {
   activatePlanWeek,
   applyProfileScheduleEdit,
   approveAndActivateCoachPlan,
+  bumpTimestampAfterTombstone,
   deletePlanFromUnifiedState,
+  isPlanDeletedByTombstone,
+  isScheduleDeletedByTombstone,
+  loadPlanTombstones,
   loadUnifiedScheduleState,
+  mergePlanTombstones,
   persistUnifiedScheduleState,
+  type PlanTombstoneMap,
+  PROFILE_CUSTOM_PLAN_ID,
   reconcileUnifiedSchedule,
+  recordPlanDeletionTombstone,
+  savePlanTombstones,
   setWorkoutCompletionInUnifiedState,
+  shouldSyncTombstonesToCloud,
   type UnifiedScheduleState,
   updatePlanInUnifiedState,
+  WEEK_4_PRESET_PLAN_ID,
 } from './utils/unifiedSchedule';
 import { useLocalDateKey } from './hooks/useLocalDateKey';
 import type { AthletePrivacySettings, CustomWorkout } from './types/community';
@@ -107,6 +119,7 @@ import {
   deleteCloudCustomWorkout,
   fetchCloudCustomWorkouts,
   fetchMyAthletePrivacy,
+  refreshPublicProfileStatsIfPublic,
   saveAthletePrivacyAndPublicProfile,
   saveCloudCustomWorkout,
 } from './utils/communityCloud';
@@ -188,6 +201,7 @@ import {
   removeSyncOpsForRun,
   replaceRunHistory,
   saveRunRecord,
+  setActiveRunStorageScope,
   updateRunMetrics,
   updateRunsSyncStatus,
   updateRunTitle,
@@ -614,7 +628,9 @@ export default function App() {
   // Recover mirrored run history from IndexedDB if localStorage cache was cleared
   useEffect(() => {
     let mounted = true;
-    void recoverRunsFromIndexedDBIfNeeded().then((recovered) => {
+    const scopeUid = user?.uid ?? null;
+    setActiveRunStorageScope(scopeUid);
+    void recoverRunsFromIndexedDBIfNeeded(scopeUid).then((recovered) => {
       if (!mounted || !recovered || recovered.length === 0) return;
       setRuns(recovered);
       const { state: recoveredGamification } = reconcileGamificationFromRuns(recovered);
@@ -623,7 +639,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [user?.uid]);
 
   const showSyncNotice = useCallback((notice: SyncNotice | null, autoClearMs = 5500) => {
     if (syncNoticeTimerRef.current !== null) {
@@ -965,13 +981,33 @@ export default function App() {
         const localCurrent = loadRunHistory();
         const localAds = loadRewardedAdClaims();
 
-        // 2. Restore remote runs & ad claims, then back up any missing local runs
-        //    (excluding runs that already failed in queue replay to prevent duplicate failing writes).
-        const { mergedRuns } = await runWithFreshTokenRetry(
+        // 2. Restore remote runs & ad claims, purge any tombstoned cloud runs, then back up
+        //    missing local runs (excluding failed or tombstoned runs to prevent resurrection).
+        const {
+          mergedRuns,
+          tombstonedCloudRunIds,
+          removedRemoteDeletedCount,
+        } = await runWithFreshTokenRetry(
           activeUser,
           () => restoreRunsFromCloud(activeUser.uid, localCurrent),
           { alreadyRefreshed: isManualRetry }
         );
+        for (const deletedId of tombstonedCloudRunIds) {
+          try {
+            await runWithFreshTokenRetry(
+              activeUser,
+              () => deleteCloudRun(activeUser.uid, deletedId),
+              { alreadyRefreshed: isManualRetry }
+            );
+            removeSyncOpsForRun(deletedId, 'deleteRun');
+          } catch (delErr) {
+            const classified = classifySyncError(delErr);
+            console.warn(
+              `[ExactRun Sync] Deferred delete of tombstoned cloud run ${deletedId}:`,
+              classified.detail
+            );
+          }
+        }
         const mergedAdClaims = await runWithFreshTokenRetry(
           activeUser,
           () => restoreAdClaimsFromCloud(activeUser.uid, localAds),
@@ -999,17 +1035,17 @@ export default function App() {
           .map((r) => r.id)
           .filter((id) => !failedRunIds.has(id));
         if (runsToMarkSynced.length > 0) {
-          updateRunsSyncStatus(runsToMarkSynced, 'synced');
+          updateRunsSyncStatus(runsToMarkSynced, 'synced', activeUser.uid);
           for (const id of runsToMarkSynced) {
             removeSyncOpsForRun(id, 'upsertRun');
             syncedRunIds.add(id);
           }
         }
         if (failedRunIds.size > 0) {
-          updateRunsSyncStatus(Array.from(failedRunIds), 'pending');
+          updateRunsSyncStatus(Array.from(failedRunIds), 'pending', activeUser.uid);
         }
 
-        const latestRuns = loadRunHistory();
+        const latestRuns = loadRunHistory(activeUser.uid);
         setRuns(latestRuns);
         const pendingTotal = countPendingTotal(latestRuns);
         setPendingSyncCount(pendingTotal);
@@ -1029,6 +1065,24 @@ export default function App() {
           mergedAdClaims
         );
         setGamification(nextGamification);
+
+        if (removedRemoteDeletedCount > 0 || tombstonedCloudRunIds.length > 0) {
+          const privacyNow = loadLocalAthletePrivacy(
+            activeUser.uid,
+            activeUser.displayName || 'Runner'
+          );
+          if (privacyNow.isPublic && privacyNow.username) {
+            const nextPBs = computePersonalBests(latestRuns, nextGamification.maxStreak).summary;
+            void refreshPublicProfileStatsIfPublic({
+              uid: activeUser.uid,
+              privacy: privacyNow,
+              runs: latestRuns,
+              personalBests: nextPBs,
+              gamification: nextGamification,
+              referenceDateKey: nextGamification.todayDateKey,
+            });
+          }
+        }
 
         try {
           await retryTransient(() =>
@@ -1062,19 +1116,41 @@ export default function App() {
         }
 
         try {
-          const [cloudScheduleRaw, cloudPlans] = await Promise.all([
-            retryTransient(() => fetchCloudWeeklySchedule(activeUser.uid)),
+          const [cloudScheduleState, cloudPlans] = await Promise.all([
+            retryTransient(() => fetchCloudWeeklyScheduleState(activeUser.uid)),
             retryTransient(() => fetchCloudCoachPlans(activeUser.uid)),
           ]);
-          const cloudSchedule =
+          const cloudScheduleRaw = cloudScheduleState.schedule;
+          const cloudTombstones = cloudScheduleState.deletedCoachPlans;
+          const localTombstones = loadPlanTombstones(activeUser.uid);
+          const mergedTombstones = mergePlanTombstones(localTombstones, cloudTombstones);
+          savePlanTombstones(activeUser.uid, mergedTombstones);
+
+          const cloudScheduleUnfiltered =
             cloudScheduleRaw && !isPlaceholderWeeklySchedule(cloudScheduleRaw)
               ? cloudScheduleRaw
               : null;
-          const { state: localScopedState } = loadUnifiedScheduleState(activeUser.uid);
-          const mergedPlans = mergeCoachPlans(localScopedState.plans, cloudPlans);
+          const cloudSchedule =
+            cloudScheduleUnfiltered &&
+            !isScheduleDeletedByTombstone(cloudScheduleUnfiltered, mergedTombstones)
+              ? cloudScheduleUnfiltered
+              : null;
 
-          const localSchedMs = localScopedState.activeSchedule
-            ? new Date(localScopedState.activeSchedule.updatedAtIso).getTime() || 0
+          const { state: localScopedState } = loadUnifiedScheduleState(activeUser.uid);
+          const localActiveSchedule =
+            localScopedState.activeSchedule &&
+            !isScheduleDeletedByTombstone(localScopedState.activeSchedule, mergedTombstones)
+              ? localScopedState.activeSchedule
+              : null;
+
+          const mergedPlans = mergeCoachPlans(
+            localScopedState.plans,
+            cloudPlans,
+            mergedTombstones
+          );
+
+          const localSchedMs = localActiveSchedule
+            ? new Date(localActiveSchedule.updatedAtIso).getTime() || 0
             : 0;
           const cloudSchedMs = cloudSchedule
             ? new Date(cloudSchedule.updatedAtIso).getTime() || 0
@@ -1082,16 +1158,33 @@ export default function App() {
           const winningSchedule =
             cloudSchedule && cloudSchedMs >= localSchedMs
               ? cloudSchedule
-              : localScopedState.activeSchedule ?? cloudSchedule;
+              : localActiveSchedule ?? cloudSchedule;
 
-          const reconciled = reconcileUnifiedSchedule(mergedPlans, winningSchedule);
+          const reconciled = reconcileUnifiedSchedule(mergedPlans, winningSchedule, {
+            tombstones: mergedTombstones,
+          });
           const persisted = persistUnifiedScheduleState(activeUser.uid, reconciled);
           setScheduleState(persisted);
           scheduleStateRef.current = persisted;
 
+          if (shouldSyncTombstonesToCloud(mergedTombstones, cloudTombstones)) {
+            await retryTransient(() =>
+              syncDeletedCoachPlansToCloud(activeUser.uid, mergedTombstones)
+            );
+          }
+
+          for (const cp of cloudPlans) {
+            if (isPlanDeletedByTombstone(cp, mergedTombstones)) {
+              await retryTransient(() =>
+                deleteCloudCoachPlan(activeUser.uid, cp.id)
+              );
+            }
+          }
+
           const cloudPlanMap = new Map(cloudPlans.map((p) => [p.id, p]));
           for (const plan of persisted.plans) {
             if (plan.status !== 'approved') continue;
+            if (isPlanDeletedByTombstone(plan, mergedTombstones)) continue;
             const cloudMatch = cloudPlanMap.get(plan.id);
             const cloudMs = cloudMatch
               ? new Date(cloudMatch.updatedAtIso).getTime() || 0
@@ -1117,6 +1210,8 @@ export default function App() {
                 syncWeeklyScheduleToCloud(activeUser.uid, persisted.activeSchedule!)
               );
             }
+          } else if (cloudScheduleUnfiltered) {
+            await retryTransient(() => clearCloudWeeklySchedule(activeUser.uid));
           }
         } catch (scheduleSyncErr) {
           const classified = classifySyncError(scheduleSyncErr);
@@ -1227,10 +1322,13 @@ export default function App() {
       setAuthReady(true);
       setAuthError(null);
       saveAuthSessionHint(nextUser.uid);
+      setActiveRunStorageScope(nextUser.uid);
+      const scopedRuns = loadRunHistory(nextUser.uid);
+      setRuns(scopedRuns);
+      setGamification(reconcileGamificationFromRuns(scopedRuns).state);
       const fallbackName = nextUser.displayName || 'Runner';
       setAthletePrivacy(loadLocalAthletePrivacy(nextUser.uid, fallbackName));
       setCustomWorkouts(loadLocalCustomWorkouts(nextUser.uid));
-
       if (
         lastAutoRestoredUidRef.current !== nextUser.uid ||
         pendingCloudSyncRef.current
@@ -1238,7 +1336,6 @@ export default function App() {
         void performCloudSyncForUser(nextUser);
       }
     };
-
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       if (!active) return;
 
@@ -1278,6 +1375,10 @@ export default function App() {
       setUser(null);
       userRef.current = null;
       setAuthReady(true);
+      setActiveRunStorageScope(null);
+      const guestRuns = loadRunHistory(null);
+      setRuns(guestRuns);
+      setGamification(reconcileGamificationFromRuns(guestRuns).state);
       setAthletePrivacy(loadLocalAthletePrivacy(null, 'Runner'));
       setCustomWorkouts(loadLocalCustomWorkouts(null));
       lastAutoRestoredUidRef.current = null;
@@ -2938,10 +3039,12 @@ export default function App() {
   };
 
   const handleDeleteRun = (id: string) => {
-    const updated = deleteRunRecord(id);
+    const activeUid = userRef.current?.uid ?? null;
+    const updated = deleteRunRecord(id, activeUid);
     setRuns(updated);
     const { state: nextGamification } = reconcileGamificationFromRuns(updated);
     setGamification(nextGamification);
+    const nextPersonalBests = computePersonalBests(updated, nextGamification.maxStreak).summary;
     if (selectedRun?.id === id) {
       setSelectedRun(null);
       setScreen('history');
@@ -2949,6 +3052,7 @@ export default function App() {
     if (userRef.current && auth.currentUser?.uid === userRef.current.uid) {
       const activeUser = userRef.current;
       const opId = `delete_${id}_${Date.now()}`;
+      removeSyncOpsForRun(id, 'upsertRun');
       enqueueSyncOp({
         id: opId,
         type: 'deleteRun',
@@ -2957,10 +3061,25 @@ export default function App() {
       });
       refreshSyncQueueCounts(updated);
 
+      const privacySnapshot = loadLocalAthletePrivacy(
+        activeUser.uid,
+        activeUser.displayName || 'Runner'
+      );
+      if (privacySnapshot.isPublic && privacySnapshot.username) {
+        void refreshPublicProfileStatsIfPublic({
+          uid: activeUser.uid,
+          privacy: privacySnapshot,
+          runs: updated,
+          personalBests: nextPersonalBests,
+          gamification: nextGamification,
+          referenceDateKey: nextGamification.todayDateKey,
+        });
+      }
+
       void runWithFreshTokenRetry(activeUser, () => deleteCloudRun(activeUser.uid, id))
         .then(() => {
           removeSyncOp(opId);
-          refreshSyncQueueCounts(loadRunHistory());
+          refreshSyncQueueCounts(loadRunHistory(activeUser.uid));
           void runWithFreshTokenRetry(activeUser, () =>
             syncGamificationToCloud(
               activeUser.uid,
@@ -2984,7 +3103,7 @@ export default function App() {
             isRetryable: classified.isRetryable,
           });
           pendingCloudSyncRef.current = classified.isRetryable;
-          refreshSyncQueueCounts(loadRunHistory());
+          refreshSyncQueueCounts(loadRunHistory(activeUser.uid));
         });
     }
   };
@@ -3041,6 +3160,7 @@ export default function App() {
       options?: {
         syncPlan?: CoachTrainingPlan | null;
         deletePlanId?: string | null;
+        tombstonesToSync?: PlanTombstoneMap | null;
         clearCloudSchedule?: boolean;
       }
     ) => {
@@ -3050,6 +3170,18 @@ export default function App() {
       scheduleStateRef.current = persisted;
 
       if (!uid) return;
+
+      if (options?.tombstonesToSync) {
+        const tombstonesSnapshot = options.tombstonesToSync;
+        void retryTransient(() =>
+          syncDeletedCoachPlansToCloud(uid, tombstonesSnapshot)
+        ).catch((err) => {
+          console.warn(
+            '[ExactRun Sync] Coach plan tombstones sync failed:',
+            classifySyncError(err).detail
+          );
+        });
+      }
 
       if (options?.deletePlanId) {
         void retryTransient(() => deleteCloudCoachPlan(uid, options.deletePlanId!)).catch((err) => {
@@ -3079,9 +3211,22 @@ export default function App() {
 
   const handleSaveWeeklySchedule = useCallback(
     (nextSchedule: WeeklySchedule) => {
+      const uid = userRef.current?.uid ?? null;
+      const targetPlanId =
+        nextSchedule.presetName === 'Week 4 Preset'
+          ? WEEK_4_PRESET_PLAN_ID
+          : nextSchedule.sourcePlanId ||
+            scheduleStateRef.current.activePlanId ||
+            PROFILE_CUSTOM_PLAN_ID;
+      const safeNowIso = bumpTimestampAfterTombstone(
+        new Date().toISOString(),
+        loadPlanTombstones(uid),
+        targetPlanId
+      );
       const { nextState, changedPlan } = applyProfileScheduleEdit(
         scheduleStateRef.current,
-        nextSchedule
+        nextSchedule,
+        safeNowIso
       );
       commitUnifiedSchedule(nextState, { syncPlan: changedPlan });
     },
@@ -3117,7 +3262,7 @@ export default function App() {
             settings: next,
             previousUsername: athletePrivacy.username,
             runs,
-            personalBests: computePersonalBests(runs).summary,
+            personalBests: computePersonalBests(runs, gamification.maxStreak).summary,
             gamification,
             referenceDateKey: todayDateKey,
           });
@@ -3186,6 +3331,12 @@ export default function App() {
 
   const handleSaveCoachPlan = useCallback(
     (plan: CoachTrainingPlan, options?: { activate?: boolean }) => {
+      const uid = userRef.current?.uid ?? null;
+      const safeNowIso = bumpTimestampAfterTombstone(
+        plan.updatedAtIso || new Date().toISOString(),
+        loadPlanTombstones(uid),
+        plan.id
+      );
       const current = scheduleStateRef.current;
       const shouldActivate =
         options?.activate !== undefined
@@ -3193,15 +3344,24 @@ export default function App() {
           : !current.activePlanId || current.activePlanId === plan.id;
 
       if (shouldActivate) {
-        const { nextState, approvedPlan } = approveAndActivateCoachPlan(current, plan, 1);
+        const { nextState, approvedPlan } = approveAndActivateCoachPlan(
+          current,
+          plan,
+          1,
+          safeNowIso
+        );
         commitUnifiedSchedule(nextState, { syncPlan: approvedPlan });
       } else {
         const approvedPlan: CoachTrainingPlan = {
           ...plan,
           status: 'approved',
-          updatedAtIso: plan.updatedAtIso || new Date().toISOString(),
+          updatedAtIso: safeNowIso,
         };
-        const { nextState, savedPlan } = updatePlanInUnifiedState(current, approvedPlan);
+        const { nextState, savedPlan } = updatePlanInUnifiedState(
+          current,
+          approvedPlan,
+          safeNowIso
+        );
         commitUnifiedSchedule(nextState, { syncPlan: savedPlan });
       }
     },
@@ -3221,10 +3381,17 @@ export default function App() {
 
   const handleDeleteCoachPlan = useCallback(
     (planId: string) => {
+      const uid = userRef.current?.uid ?? null;
+      const nowIso = new Date().toISOString();
+      const nextTombstones = savePlanTombstones(
+        uid,
+        recordPlanDeletionTombstone(loadPlanTombstones(uid), planId, nowIso)
+      );
       const { nextState, deletedActivePlan, promotedPlan } =
-        deletePlanFromUnifiedState(scheduleStateRef.current, planId);
+        deletePlanFromUnifiedState(scheduleStateRef.current, planId, nowIso);
       commitUnifiedSchedule(nextState, {
         deletePlanId: planId,
+        tombstonesToSync: nextTombstones,
         syncPlan: promotedPlan,
         clearCloudSchedule: deletedActivePlan && !promotedPlan,
       });
@@ -3460,6 +3627,10 @@ export default function App() {
     userRef.current = null;
     pendingCloudSyncRef.current = false;
     lastAutoRestoredUidRef.current = null;
+    setActiveRunStorageScope(null);
+    const guestRuns = loadRunHistory(null);
+    setRuns(guestRuns);
+    setGamification(reconcileGamificationFromRuns(guestRuns).state);
     try {
       await signOutAccount();
     } catch {

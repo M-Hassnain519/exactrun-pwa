@@ -255,6 +255,10 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDeletedCoachPlans(m) {
+      return m is map && m.size() <= 40;
+    }
+
     function isValidFollowEdge(data, followId) {
       return data.keys().hasAll([
           'id',
@@ -273,6 +277,7 @@ service cloud.firestore {
           'followerDisplayName',
           'targetUsername',
           'targetDisplayName',
+          'targetOwnerId',
           'isTargetPublic',
           'createdAt'
         ])
@@ -285,19 +290,21 @@ service cloud.firestore {
         && isValidId(data.followerOwnerId)
         && data.followerDisplayName is string && data.followerDisplayName.size() >= 1 && data.followerDisplayName.size() <= 40
         && data.targetDisplayName is string && data.targetDisplayName.size() >= 1 && data.targetDisplayName.size() <= 40
+        && (!('targetOwnerId' in data) || isValidId(data.targetOwnerId))
         && data.isTargetPublic is bool
         && data.createdAt is timestamp;
     }
 
     function isValidUserBackupMeta(data, userId) {
       return data.keys().hasAll(['uid', 'createdAt', 'updatedAt', 'lastSyncAt'])
-        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification', 'weeklySchedule', 'athletePrivacy'])
+        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt', 'lastSyncAt', 'profile', 'gamification', 'weeklySchedule', 'athletePrivacy', 'deletedCoachPlans'])
         && isValidId(data.uid)
         && data.uid == userId
         && (!('profile' in data) || isValidProfile(data.profile))
         && (!('gamification' in data) || isValidGamificationMeta(data.gamification))
         && (!('weeklySchedule' in data) || isValidWeeklySchedule(data.weeklySchedule))
         && (!('athletePrivacy' in data) || isValidAthletePrivacy(data.athletePrivacy))
+        && (!('deletedCoachPlans' in data) || isValidDeletedCoachPlans(data.deletedCoachPlans))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.lastSyncAt is timestamp;
@@ -474,6 +481,7 @@ service cloud.firestore {
           'gamification',
           'weeklySchedule',
           'athletePrivacy',
+          'deletedCoachPlans',
           'updatedAt',
           'lastSyncAt'
         ]);
@@ -960,12 +968,14 @@ service cloud.firestore {
         && (
           resource == null
           || existing().followerOwnerId == request.auth.uid
+          || ('targetOwnerId' in existing() && existing().targetOwnerId == request.auth.uid)
           || existing().isTargetPublic == true
         );
 
       allow list: if isSignedIn()
         && (
           resource.data.followerOwnerId == request.auth.uid
+          || ('targetOwnerId' in resource.data && resource.data.targetOwnerId == request.auth.uid)
           || resource.data.isTargetPublic == true
         );
 
@@ -979,12 +989,29 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.ownerId == request.auth.uid
         && exists(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername))
         && get(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.isPublic == true
+        && (
+          !('targetOwnerId' in incoming())
+          || incoming().targetOwnerId == get(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.ownerId
+        )
         && getAfter(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.followerCount
           == get(/databases/$(database)/documents/publicProfiles/$(incoming().targetUsername)).data.followerCount + 1
         && getAfter(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.followingCount
           == get(/databases/$(database)/documents/publicProfiles/$(incoming().followerUsername)).data.followingCount + 1;
 
-      allow update: if false;
+      allow update: if isValidFollowId(followId)
+        && isSignedIn()
+        && isValidFollowEdge(incoming(), followId)
+        && exists(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername))
+        && get(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername)).data.ownerId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isTargetPublic', 'targetOwnerId'])
+        && incoming().isTargetPublic == getAfter(/databases/$(database)/documents/publicProfiles/$(existing().targetUsername)).data.isPublic
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['targetOwnerId'])
+          || (
+            (!('targetOwnerId' in existing()) || existing().targetOwnerId == request.auth.uid)
+            && incoming().targetOwnerId == request.auth.uid
+          )
+        );
 
       allow delete: if isValidFollowId(followId)
         && isSignedIn()

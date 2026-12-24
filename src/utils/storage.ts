@@ -1,10 +1,150 @@
-import { RunRecord, RunSyncStatus } from '../types/run';
+import { RunActivityType, RunRecord, RunSyncStatus } from '../types/run';
 
 const STORAGE_KEY = 'exactrun_runs_v1';
+const SCOPED_STORAGE_KEY_PREFIX = 'exactrun_runs_v1_';
 const LEGACY_STORAGE_KEY = 'stridelock_runs_v1';
+const LEGACY_RUNS_OWNER_KEY = 'exactrun_runs_owner_v1';
+const AUTH_HINT_KEY = 'exactrun_auth_hint_v1';
 const SYNC_QUEUE_KEY = 'exactrun_sync_queue_v1';
+const DELETED_RUNS_KEY_PREFIX = 'exactrun_deleted_runs_v1_';
 const IDB_NAME = 'exactrun_db_v1';
+const SCOPED_IDB_NAME_PREFIX = 'exactrun_runs_db_v1_';
 const IDB_STORE = 'runs';
+
+export const MAX_DELETED_RUN_TOMBSTONES = 200;
+const VALID_ACTIVITY_TYPES: ReadonlySet<RunActivityType> = new Set([
+  'running',
+  'cycling',
+  'walking',
+  'driving',
+  'other',
+]);
+const VALID_RUN_SCOPE_UID = /^[a-zA-Z0-9_-]{1,128}$/;
+const VALID_RUN_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const UNSAFE_TOMBSTONE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export type DeletedRunTombstoneMap = Record<string, string>;
+
+let activeRunStorageUid: string | null = null;
+
+function normalizeRunScope(uid: string | null | undefined): string {
+  return typeof uid === 'string' && VALID_RUN_SCOPE_UID.test(uid) ? uid : 'guest';
+}
+
+function resolveEffectiveUid(uid?: string | null): string | null {
+  if (uid !== undefined) {
+    return typeof uid === 'string' && VALID_RUN_SCOPE_UID.test(uid) ? uid : null;
+  }
+  return activeRunStorageUid;
+}
+
+function getRunsStorageKey(uid?: string | null): string {
+  const effective = resolveEffectiveUid(uid);
+  return effective ? `${SCOPED_STORAGE_KEY_PREFIX}${effective}` : STORAGE_KEY;
+}
+
+function getRunsIdbName(uid?: string | null): string {
+  const effective = resolveEffectiveUid(uid);
+  return effective ? `${SCOPED_IDB_NAME_PREFIX}${effective}` : IDB_NAME;
+}
+
+function getDeletedRunsKey(uid?: string | null): string {
+  const effective = resolveEffectiveUid(uid);
+  return `${DELETED_RUNS_KEY_PREFIX}${normalizeRunScope(effective)}`;
+}
+
+export function setActiveRunStorageScope(uid: string | null | undefined): void {
+  activeRunStorageUid =
+    typeof uid === 'string' && VALID_RUN_SCOPE_UID.test(uid) ? uid : null;
+}
+
+export function getActiveRunStorageScope(): string | null {
+  return activeRunStorageUid;
+}
+
+export function sanitizeDeletedRunTombstones(raw: unknown): DeletedRunTombstoneMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const entries: Array<[string, string, number]> = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_RUN_ID_REGEX.test(key) || UNSAFE_TOMBSTONE_KEYS.has(key)) continue;
+    if (typeof value !== 'string' || value.length < 10 || value.length > 40) continue;
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms) || ms <= 0) continue;
+    entries.push([key, new Date(ms).toISOString(), ms]);
+  }
+  entries.sort((a, b) => b[2] - a[2]);
+  const bounded: DeletedRunTombstoneMap = {};
+  for (const [id, iso] of entries.slice(0, MAX_DELETED_RUN_TOMBSTONES)) {
+    bounded[id] = iso;
+  }
+  return bounded;
+}
+
+export function loadDeletedRunTombstones(uid?: string | null): DeletedRunTombstoneMap {
+  try {
+    const raw = localStorage.getItem(getDeletedRunsKey(uid));
+    if (!raw) return {};
+    return sanitizeDeletedRunTombstones(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function saveDeletedRunTombstones(
+  tombstones: DeletedRunTombstoneMap,
+  uid?: string | null
+): DeletedRunTombstoneMap {
+  const clean = sanitizeDeletedRunTombstones(tombstones);
+  try {
+    localStorage.setItem(getDeletedRunsKey(uid), JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function recordDeletedRunTombstone(
+  runId: string,
+  uid?: string | null,
+  nowIso: string = new Date().toISOString()
+): DeletedRunTombstoneMap {
+  const current = loadDeletedRunTombstones(uid);
+  if (!VALID_RUN_ID_REGEX.test(runId) || UNSAFE_TOMBSTONE_KEYS.has(runId)) {
+    return current;
+  }
+  const parsedNow = Date.parse(nowIso);
+  const safeIso = new Date(
+    Number.isFinite(parsedNow) && parsedNow > 0 ? parsedNow : Date.now()
+  ).toISOString();
+  return saveDeletedRunTombstones(
+    {
+      ...current,
+      [runId]: safeIso,
+    },
+    uid
+  );
+}
+
+export function clearDeletedRunTombstone(runId: string, uid?: string | null): void {
+  const current = loadDeletedRunTombstones(uid);
+  if (!(runId in current)) return;
+  delete current[runId];
+  saveDeletedRunTombstones(current, uid);
+}
+
+export function filterRunsByDeletedTombstones(
+  runs: RunRecord[],
+  tombstones: DeletedRunTombstoneMap
+): RunRecord[] {
+  const clean = sanitizeDeletedRunTombstones(tombstones);
+  if (Object.keys(clean).length === 0) return runs;
+  return runs.filter((run) => {
+    if (!run || !run.id) return false;
+    return !(run.id in clean);
+  });
+}
 
 export interface SyncOpDiagnostics {
   attempts?: number;
@@ -47,13 +187,14 @@ export type PendingSyncOp = (
 ) &
   SyncOpDiagnostics;
 
-function openRunsDatabase(): Promise<IDBDatabase | null> {
+function openRunsDatabase(uid?: string | null): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
     return Promise.resolve(null);
   }
+  const dbName = getRunsIdbName(uid);
   return new Promise((resolve) => {
     try {
-      const request = indexedDB.open(IDB_NAME, 1);
+      const request = indexedDB.open(dbName, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) {
@@ -69,8 +210,11 @@ function openRunsDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function mirrorRunsToIndexedDB(runs: RunRecord[]): Promise<void> {
-  const db = await openRunsDatabase();
+export async function mirrorRunsToIndexedDB(
+  runs: RunRecord[],
+  uid?: string | null
+): Promise<void> {
+  const db = await openRunsDatabase(uid);
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
@@ -99,9 +243,12 @@ export async function mirrorRunsToIndexedDB(runs: RunRecord[]): Promise<void> {
   });
 }
 
-export async function recoverRunsFromIndexedDBIfNeeded(): Promise<RunRecord[] | null> {
-  if (loadRunHistory().length > 0) return null;
-  const db = await openRunsDatabase();
+export async function recoverRunsFromIndexedDBIfNeeded(
+  uid?: string | null
+): Promise<RunRecord[] | null> {
+  const effectiveUid = resolveEffectiveUid(uid);
+  if (loadRunHistory(effectiveUid).length > 0) return null;
+  const db = await openRunsDatabase(effectiveUid);
   if (!db) return null;
 
   const recovered = await new Promise<RunRecord[] | null>((resolve) => {
@@ -125,11 +272,32 @@ export async function recoverRunsFromIndexedDBIfNeeded(): Promise<RunRecord[] | 
   });
 
   if (!recovered || recovered.length === 0) return null;
-  const sorted = [...recovered].sort(
+
+  // Never resurrect deleted runs from a stale IndexedDB mirror
+  const tombstones = loadDeletedRunTombstones(effectiveUid);
+  const pendingDeleteIds = new Set(
+    loadPendingSyncOps()
+      .filter((op) => op.type === 'deleteRun')
+      .map((op) => op.runId)
+  );
+  const sanitized = filterRunsByDeletedTombstones(
+    recovered
+      .map(sanitizeRunRecord)
+      .filter((r): r is RunRecord => r !== null && !pendingDeleteIds.has(r.id)),
+    tombstones
+  );
+
+  if (sanitized.length === 0) {
+    // Keep IDB consistent if all recovered entries were tombstoned
+    void mirrorRunsToIndexedDB([], effectiveUid);
+    return null;
+  }
+
+  const sorted = [...sanitized].sort(
     (a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime()
   );
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sorted));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(sorted));
   } catch {
     // Ignore storage quota errors
   }
@@ -149,11 +317,16 @@ export function sanitizeRunRecord(raw: unknown): RunRecord | null {
     typeof r.durationSec === 'number' && Number.isFinite(r.durationSec) && r.durationSec >= 0
       ? r.durationSec
       : 0;
+  const validActivityType =
+    typeof r.activityType === 'string' && VALID_ACTIVITY_TYPES.has(r.activityType as RunActivityType)
+      ? (r.activityType as RunActivityType)
+      : undefined;
   return {
     ...r,
     id: r.id,
     title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Run',
     dateIso: r.dateIso,
+    ...(validActivityType !== undefined ? { activityType: validActivityType } : {}),
     targetKm:
       typeof r.targetKm === 'number' && Number.isFinite(r.targetKm) && r.targetKm > 0
         ? r.targetKm
@@ -206,50 +379,100 @@ export function sanitizePendingSyncOp(raw: unknown): PendingSyncOp | null {
   return op as PendingSyncOp;
 }
 
-export function loadRunHistory(): RunRecord[] {
-  try {
-    let raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacyRaw) {
-        localStorage.setItem(STORAGE_KEY, legacyRaw);
-        raw = legacyRaw;
-      }
+function readLegacyRunsRaw(): string | null {
+  let raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) {
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      localStorage.setItem(STORAGE_KEY, legacyRaw);
+      raw = legacyRaw;
     }
+  }
+  return raw;
+}
+
+function maybeMigrateLegacyRunsToScopedKey(uid: string): string | null {
+  const scopedKey = getRunsStorageKey(uid);
+  const existingScoped = localStorage.getItem(scopedKey);
+  if (existingScoped !== null) {
+    return existingScoped;
+  }
+
+  // Only migrate unscoped legacy runs non-destructively when no other account owns them
+  const legacyOwner = localStorage.getItem(LEGACY_RUNS_OWNER_KEY);
+  if (legacyOwner && legacyOwner !== uid) {
+    return null;
+  }
+  if (!legacyOwner) {
+    const authHint = localStorage.getItem(AUTH_HINT_KEY);
+    if (authHint && VALID_RUN_SCOPE_UID.test(authHint) && authHint !== uid) {
+      return null;
+    }
+  }
+
+  const legacyRaw = readLegacyRunsRaw();
+  if (!legacyRaw) {
+    return null;
+  }
+  try {
+    localStorage.setItem(scopedKey, legacyRaw);
+    localStorage.setItem(LEGACY_RUNS_OWNER_KEY, uid);
+  } catch {
+    // Ignore storage quota errors
+  }
+  return legacyRaw;
+}
+
+export function loadRunHistory(uid?: string | null): RunRecord[] {
+  const effectiveUid = resolveEffectiveUid(uid);
+  try {
+    const raw = effectiveUid
+      ? maybeMigrateLegacyRunsToScopedKey(effectiveUid)
+      : readLegacyRunsRaw();
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(sanitizeRunRecord)
-      .filter((r): r is RunRecord => r !== null)
-      .sort((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
+    const tombstones = loadDeletedRunTombstones(effectiveUid);
+    return filterRunsByDeletedTombstones(
+      parsed
+        .map(sanitizeRunRecord)
+        .filter((r): r is RunRecord => r !== null),
+      tombstones
+    ).sort((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
   } catch {
     return [];
   }
 }
 
-export function saveRunRecord(record: RunRecord): RunRecord[] {
+export function saveRunRecord(record: RunRecord, uid?: string | null): RunRecord[] {
+  const effectiveUid = resolveEffectiveUid(uid);
   const stamped: RunRecord = {
     ...record,
     updatedAtIso: record.updatedAtIso ?? new Date().toISOString(),
   };
-  const existing = loadRunHistory().filter((r) => r.id !== stamped.id);
+  clearDeletedRunTombstone(stamped.id, effectiveUid);
+  const existing = loadRunHistory(effectiveUid).filter((r) => r.id !== stamped.id);
   const updated = [stamped, ...existing];
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(updated));
+    if (effectiveUid) {
+      localStorage.setItem(LEGACY_RUNS_OWNER_KEY, effectiveUid);
+    }
   } catch {
     // Handle storage quota safely
   }
-  void mirrorRunsToIndexedDB(updated);
+  void mirrorRunsToIndexedDB(updated, effectiveUid);
   return updated;
 }
 
 export function updateRunTitle(
   id: string,
   title: string,
-  syncStatus?: RunSyncStatus
+  syncStatus?: RunSyncStatus,
+  uid?: string | null
 ): RunRecord[] {
-  const existing = loadRunHistory();
+  const effectiveUid = resolveEffectiveUid(uid);
+  const existing = loadRunHistory(effectiveUid);
   const nowIso = new Date().toISOString();
   const updated = existing.map((r) =>
     r.id === id
@@ -262,11 +485,11 @@ export function updateRunTitle(
       : r
   );
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(updated));
   } catch {
     // Ignore storage error
   }
-  void mirrorRunsToIndexedDB(updated);
+  void mirrorRunsToIndexedDB(updated, effectiveUid);
   return updated;
 }
 
@@ -277,9 +500,11 @@ export function updateRunMetrics(
     avgPaceSecPerKm: number | null;
     calories: number;
     syncStatus?: RunSyncStatus;
-  }
+  },
+  uid?: string | null
 ): RunRecord[] {
-  const existing = loadRunHistory();
+  const effectiveUid = resolveEffectiveUid(uid);
+  const existing = loadRunHistory(effectiveUid);
   const nowIso = new Date().toISOString();
   const updated = existing.map((r) =>
     r.id === id
@@ -298,43 +523,53 @@ export function updateRunMetrics(
       : r
   );
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(updated));
   } catch {
     // Ignore storage error
   }
-  void mirrorRunsToIndexedDB(updated);
+  void mirrorRunsToIndexedDB(updated, effectiveUid);
   return updated;
 }
 
-export function deleteRunRecord(id: string): RunRecord[] {
-  const updated = loadRunHistory().filter((r) => r.id !== id);
+export function deleteRunRecord(id: string, uid?: string | null): RunRecord[] {
+  const effectiveUid = resolveEffectiveUid(uid);
+  recordDeletedRunTombstone(id, effectiveUid);
+  const updated = loadRunHistory(effectiveUid).filter((r) => r.id !== id);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(updated));
   } catch {
     // Ignore storage error
   }
-  void mirrorRunsToIndexedDB(updated);
+  void mirrorRunsToIndexedDB(updated, effectiveUid);
   return updated;
 }
 
-export function replaceRunHistory(runs: RunRecord[]): RunRecord[] {
-  const sorted = [...runs].sort(
+export function replaceRunHistory(runs: RunRecord[], uid?: string | null): RunRecord[] {
+  const effectiveUid = resolveEffectiveUid(uid);
+  const tombstones = loadDeletedRunTombstones(effectiveUid);
+  const filtered = filterRunsByDeletedTombstones(runs, tombstones);
+  const sorted = [...filtered].sort(
     (a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime()
   );
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sorted));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(sorted));
+    if (effectiveUid) {
+      localStorage.setItem(LEGACY_RUNS_OWNER_KEY, effectiveUid);
+    }
   } catch {
     // Ignore storage error
   }
-  void mirrorRunsToIndexedDB(sorted);
+  void mirrorRunsToIndexedDB(sorted, effectiveUid);
   return sorted;
 }
 
 export function updateRunsSyncStatus(
   runIds: string[] | 'all',
-  status: RunSyncStatus
+  status: RunSyncStatus,
+  uid?: string | null
 ): RunRecord[] {
-  const existing = loadRunHistory();
+  const effectiveUid = resolveEffectiveUid(uid);
+  const existing = loadRunHistory(effectiveUid);
   const targetSet = runIds === 'all' ? null : new Set(runIds);
   const updated = existing.map((run) =>
     targetSet === null || targetSet.has(run.id)
@@ -342,11 +577,11 @@ export function updateRunsSyncStatus(
       : run
   );
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getRunsStorageKey(effectiveUid), JSON.stringify(updated));
   } catch {
     // Ignore storage error
   }
-  void mirrorRunsToIndexedDB(updated);
+  void mirrorRunsToIndexedDB(updated, effectiveUid);
   return updated;
 }
 

@@ -185,11 +185,14 @@ export interface LeaderboardEntry {
 
 export type RunSyncStatus = 'synced' | 'pending' | 'local';
 
+export type RunActivityType = 'running' | 'cycling' | 'walking' | 'driving' | 'other';
+
 export interface RunRecord {
   id: string;
   title: string;
   dateIso: string;
   updatedAtIso?: string;
+  activityType?: RunActivityType;
   targetKm: number | null;
   goal?: RunGoalConfig | null;
   goalCompleted?: boolean;
